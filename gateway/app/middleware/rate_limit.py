@@ -123,6 +123,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             clock=clock,
         )
 
+        self.auth_limiter = InMemoryRateLimiter(settings.auth_rate_limit_requests, settings.auth_rate_limit_window_seconds, clock=clock)
+
     async def dispatch(
         self,
         request: Request,
@@ -133,7 +135,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in self.excluded_paths:
             return await call_next(request)
 
-        decision = self.limiter.check(_client_key(request, self.trusted_proxy_networks))
+        client_key = _client_key(request, self.trusted_proxy_networks)
+        decision = self.limiter.check(client_key)
+        if decision.allowed and request.method == "POST" and request.url.path in {"/api/auth/login", "/api/auth/register"}:
+            decision = self.auth_limiter.check(client_key)
         headers = {
             "X-RateLimit-Limit": str(decision.limit),
             "X-RateLimit-Remaining": str(decision.remaining),

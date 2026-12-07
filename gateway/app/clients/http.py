@@ -168,7 +168,9 @@ class UpstreamHttpClient:
             attributes=span_attributes,
         ) as span:
             try:
-                response = await self._client.request(
+                # Isolate cookies per request while sharing the connection pool.
+                isolated_client = httpx.AsyncClient(transport=self._client._transport)
+                response = await isolated_client.request(
                     method=method,
                     url=self.build_url(path),
                     headers=build_forward_headers(

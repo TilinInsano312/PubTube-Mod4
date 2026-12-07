@@ -11,6 +11,19 @@ from .proxy import proxy_request, quote_path_segment
 router = APIRouter(tags=["module3"])
 
 
+@router.post("/auth/register", status_code=201)
+@router.post("/auth/login")
+@router.post("/auth/refresh")
+@router.post("/auth/logout", status_code=204)
+@router.get("/auth/me")
+async def user_auth_proxy(
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Forward user authentication without changing the upstream contract."""
+    return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, request.url.path)
+
+
 @router.post("/auth/token")
 async def issue_module3_token(
     request: Request,

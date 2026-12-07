@@ -16,7 +16,6 @@ PUBLIC_PATHS = frozenset(
         "/api/health/",
         "/api/dashboard",
         "/api/dashboard/",
-        "/api/auth/token",
         "/docs",
         "/docs/oauth2-redirect",
         "/redoc",
@@ -26,6 +25,7 @@ PUBLIC_PATHS = frozenset(
     }
 )
 UNAUTHORIZED_DETAIL = "Invalid authentication credentials"
+PUBLIC_AUTH = frozenset({"/api/auth/token", "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"})
 
 
 class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
@@ -38,7 +38,7 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         """Authenticate the request or return an HTTP 401 response."""
 
-        if request.url.path in PUBLIC_PATHS or (
+        if (request.method == "POST" and request.url.path in PUBLIC_AUTH) or request.url.path in PUBLIC_PATHS or (
             settings.public_test_routes and _is_module_test_path(request.url.path)
         ):
             return await call_next(request)
@@ -55,6 +55,8 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
         request.state.user = claims
         request.state.user_id = claims.get("user_id", claims.get("sub"))
         request.state.role = claims.get("role")
+        kind = claims.get("kind")
+        request.state.kind = kind if kind in ("user", "service") else ("user" if claims.get("role") == "user" else "service")
 
         return await call_next(request)
 
@@ -92,8 +94,10 @@ def _decode_token(token: str) -> dict[str, Any] | None:
             token,
             settings.jwt_secret,
             algorithms=[settings.jwt_algorithm],
+            issuer=settings.jwt_issuer or None,
+            audience=settings.jwt_audience or None,
             options={
-                "require": ["exp"],
+                "require": ["exp", "sub"] + (["iss"] if settings.jwt_issuer else []) + (["aud"] if settings.jwt_audience else []),
                 "verify_signature": True,
                 "verify_exp": True,
             },
@@ -101,7 +105,7 @@ def _decode_token(token: str) -> dict[str, Any] | None:
     except (jwt.PyJWTError, NotImplementedError, TypeError, ValueError):
         return None
 
-    if not isinstance(claims, dict):
+    if not isinstance(claims, dict) or not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
         return None
 
     return claims

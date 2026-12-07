@@ -29,6 +29,35 @@ def create_token() -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
+@pytest.mark.parametrize("action", ["register", "login", "refresh", "logout"])
+def test_user_auth_proxy_preserves_payload_and_session_headers(routing_client, action):
+    client, observed = routing_client
+    headers = {
+        "Cookie": "pubtube_refresh=browser-session",
+        "Origin": "https://frontend.example",
+        "X-CSRF-Protection": "1",
+        "X-Correlation-Id": "auth-correlation",
+        "Content-Type": "application/json",
+    }
+    response = client.post(f"/api/auth/{action}?failure=cookies", headers=headers, content=b'{"email":"test@example.com"}')
+    assert response.status_code == 200
+    assert len(response.headers.get_list("set-cookie")) == 2
+    upstream = observed[-1]
+    assert upstream.url.path == f"/api/auth/{action}"
+    assert upstream.content == b'{"email":"test@example.com"}'
+    for name in ("Cookie", "Origin", "X-CSRF-Protection", "X-Correlation-Id"):
+        assert upstream.headers[name] == headers[name]
+
+
+def test_me_requires_jwt_and_forwards_authorization(routing_client):
+    client, observed = routing_client
+    assert client.get("/api/auth/me").status_code == 401
+    authorization = f"Bearer {create_token()}"
+    response = client.get("/api/auth/me", headers={"Authorization": authorization})
+    assert response.status_code == 200
+    assert observed[-1].headers["Authorization"] == authorization
+
+
 @pytest.fixture
 def routing_client(
     monkeypatch: pytest.MonkeyPatch,
