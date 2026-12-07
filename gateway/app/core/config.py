@@ -65,6 +65,10 @@ class Settings(BaseSettings):
 
     jwt_secret: str = Field(default="", validation_alias="JWT_SECRET")
     jwt_secret_file: str = Field(default="", validation_alias="JWT_SECRET_FILE")
+    jwt_issuer: str = Field(default="", validation_alias="JWT_ISSUER")
+    jwt_audience: str = Field(default="", validation_alias="JWT_AUDIENCE")
+    auth_rate_limit_requests: int = Field(default=10, ge=1, validation_alias="AUTH_RATE_LIMIT_REQUESTS")
+    auth_rate_limit_window_seconds: float = Field(default=60, gt=0, validation_alias="AUTH_RATE_LIMIT_WINDOW_SECONDS")
     jwt_algorithm: str = Field(
         default="HS256",
         validation_alias="JWT_ALGORITHM",
