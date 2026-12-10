@@ -19,7 +19,22 @@ jobs:
             source: app
           - service: dashboard-api
             source: dashboard_app
+          - service: notifications-service
+            source: notifications_app
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: module4
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: module4_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U module4 -d module4_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      TEST_NOTIFICATIONS_DATABASE_URL: postgresql://module4:test_password@localhost:5432/module4_test
       PYTHONPATH: ${{ github.workspace }}/${{ matrix.service }}
     defaults:
       run:
@@ -88,6 +103,9 @@ jobs:
           M3_POSTGRES_USER: ci_m3_user
           M3_POSTGRES_PASSWORD: ci_m3_password
           M3_POSTGRES_DB: ci_m3_db
+          M4_POSTGRES_USER: ci_m4_user
+          M4_POSTGRES_PASSWORD: ci_m4_password
+          M4_POSTGRES_DB: ci_m4_db
         run: |
           mkdir -p envsModulos
           printf 'DATABASE_URL=postgresql+psycopg2://ci:ci@postgres:5432/ci\nSESSION_SECRET_KEY=ci-only\n' > envsModulos/envmodulo3
@@ -96,6 +114,9 @@ jobs:
 
       - name: Build gateway image
         run: docker build --tag pubtube-gateway:ci ./gateway
+
+      - name: Build notifications image
+        run: docker build --tag pubtube-notifications:ci ./notifications-service
 
       - name: Build dashboard image
         run: docker build --tag pubtube-dashboard:ci ./dashboard-api
@@ -136,6 +157,8 @@ jobs:
             tag: develop
           - service: dashboard-api
             tag: dashboard-develop
+          - service: notifications-service
+            tag: notifications-develop
     needs: docker
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     permissions:

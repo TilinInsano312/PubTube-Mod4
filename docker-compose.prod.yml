@@ -1,6 +1,23 @@
 name: pubtube-mod4
 
 services:
+  module4-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${M4_POSTGRES_USER:?M4_POSTGRES_USER required}"
+      POSTGRES_PASSWORD: "${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}"
+      POSTGRES_DB: "${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"
+    volumes:
+      - module4-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - module4-internal
+
   module1-api:
     image: ghcr.io/sebasinmas/pubtube-modulo1:develop
     restart: unless-stopped
@@ -269,6 +286,29 @@ services:
         aliases:
           - postgres
 
+  notifications-service:
+    image: ghcr.io/tilininsano312/pubtube-mod4:notifications-develop
+    restart: unless-stopped
+    environment:
+      NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:?M4_POSTGRES_USER required}:${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}@module4-db:5432/${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
+    secrets:
+      - jwt_secret
+    networks:
+      - module4-internal
+    depends_on:
+      module4-db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
   gateway:
     image: ghcr.io/tilininsano312/pubtube-mod4:develop
     restart: unless-stopped
@@ -281,6 +321,7 @@ services:
       pubtube.logs.module2: "true"
       pubtube.logs.module3: "true"
     environment:
+      NOTIFICATIONS_URL: "http://notifications-service:8005"
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       GATEWAY_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       DASHBOARD_URL: "http://dashboard-api:${DASHBOARD_PORT:-8004}"
@@ -289,6 +330,8 @@ services:
       MODULE3_URL: "${MODULE3_URL:-http://module3-api:8000}"
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
       GATEWAY_PUBLIC_TEST_ROUTES: "${GATEWAY_PUBLIC_TEST_ROUTES:-false}"
       RATE_LIMIT_REQUESTS: "${RATE_LIMIT_REQUESTS:-60}"
       RATE_LIMIT_WINDOW_SECONDS: "${RATE_LIMIT_WINDOW_SECONDS:-60}"
@@ -304,7 +347,10 @@ services:
       - jwt_secret
     networks:
       - pubtube-network
+      - module4-internal
     depends_on:
+      notifications-service:
+        condition: service_healthy
       dashboard-api:
         condition: service_healthy
       otel-collector:
@@ -465,6 +511,8 @@ services:
       - logs-public
 
 networks:
+  module4-internal:
+    internal: true
   pubtube-network:
     name: pubtube-network
   module1-internal:
@@ -486,6 +534,7 @@ secrets:
     file: ./secrets/dozzle_users.yml
 
 volumes:
+  module4-pg-data:
   wud-data:
   module1-pg-data:
   module1-garage-data:
