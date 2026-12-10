@@ -12,6 +12,8 @@ Sin filtro se devuelven todas, ordenadas por creación descendente; `unreadOnly=
 
 ## Configuración y migraciones
 
+Para una VPS ya configurada, [m4-vps.env.example](m4-vps.env.example) contiene solo las variables nuevas que se agregan al `.env` existente. No contiene credenciales reales.
+
 Compose local crea PostgreSQL 16 privado en `module4-internal`, con volumen `module4-pg-data`. Los valores locales se pueden configurar con `M4_POSTGRES_USER`, `M4_POSTGRES_PASSWORD` y `M4_POSTGRES_DB`; en producción son obligatorios y deben suministrarse desde el entorno de despliegue. No usar credenciales locales en producción. Debido a que Compose construye una URL, usar credenciales seguras que no requieran codificación URL o configurar una URL correctamente codificada al ejecutar fuera de Compose. El servicio espera el healthcheck y aplica migraciones antes de iniciar el Gateway. La migración versionada es transaccional, serializada con advisory lock e idempotente. Respalde el volumen antes de actualizar; no editar migraciones ya aplicadas, añadir nuevas versiones.
 
 ```sh
