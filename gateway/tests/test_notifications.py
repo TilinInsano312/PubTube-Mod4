@@ -1,0 +1,114 @@
+"""Notification HTTP and real PostgreSQL integration tests.
+
+Set TEST_NOTIFICATIONS_DATABASE_URL to a disposable PostgreSQL database.
+"""
+
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import jwt
+import psycopg
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.router import api_router
+from app.core.config import settings
+from app.middleware.correlation_id import CorrelationIdMiddleware
+from app.middleware.jwt_auth import JWTAuthenticationMiddleware
+from app.notifications.migrate import migrate
+from app.notifications.repository import NotificationInput, NotificationRepository
+
+SECRET = "test-only-notifications-secret-at-least-32-bytes"
+DB_URL = os.getenv("TEST_NOTIFICATIONS_DATABASE_URL", "")
+
+
+def token(subject, kind="user", **extra):
+    return jwt.encode({"sub": str(subject), "kind": kind,
+                       "exp": datetime.now(timezone.utc) + timedelta(minutes=5), **extra}, SECRET, algorithm="HS256")
+
+
+def headers(subject, kind="user", **extra):
+    return {"Authorization": f"Bearer {token(subject, kind, **extra)}"}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(settings, "jwt_secret", SECRET)
+    monkeypatch.setattr(settings, "jwt_issuer", "")
+    monkeypatch.setattr(settings, "jwt_audience", "")
+    monkeypatch.setattr(settings, "public_test_routes", True)
+    monkeypatch.setattr(settings, "notifications_database_url", DB_URL)
+    app = FastAPI()
+    app.add_middleware(JWTAuthenticationMiddleware)
+    app.add_middleware(CorrelationIdMiddleware)
+    app.include_router(api_router)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def repository():
+    if not DB_URL:
+        pytest.skip("TEST_NOTIFICATIONS_DATABASE_URL is not configured")
+    migrate(DB_URL)
+    with psycopg.connect(DB_URL) as connection:
+        connection.execute("TRUNCATE notifications")
+    return NotificationRepository(DB_URL)
+
+
+def item(recipient, event_id):
+    return NotificationInput(event_id=event_id, recipient=recipient, channel="in-app", subject="Subject", body="Body")
+
+
+def test_auth_errors_and_openapi(client):
+    user = uuid4()
+    for auth in ({}, {"Authorization": "Bearer invalid"}):
+        response = client.get("/api/notifications", headers=auth)
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Invalid authentication credentials"}
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert response.headers.get("x-correlation-id")
+    for claims in (headers(user, "service"), headers("invalid", "user"), headers(user, "unknown", role="user")):
+        response = client.get("/api/notifications", headers=claims)
+        assert response.status_code == 403
+        assert response.json()["code"] == "USER_IDENTITY_REQUIRED"
+    schema = client.get("/openapi.json").json()
+    route = schema["paths"]["/api/notifications"]["get"]
+    assert route["security"] and {"200", "401", "403", "503"} <= route["responses"].keys()
+
+
+def test_queries_idempotency_and_restart(client, repository):
+    alice, bob, nobody = uuid4(), uuid4(), uuid4()
+    first = item(alice, "event-1")
+    assert repository.store(first)
+    assert not repository.store(first)
+    assert repository.store(item(bob, "event-1"))
+    assert repository.store(item(alice, "event-2"))
+    with psycopg.connect(DB_URL) as connection:
+        connection.execute("UPDATE notifications SET read = true WHERE recipient = %s AND event_id = %s", (alice, "event-1"))
+    response = client.get("/api/notifications", headers=headers(alice, user_id=str(bob)))
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ok" and len(data["data"]["notifications"]) == 2
+    assert all(row["recipient"] == str(alice) for row in data["data"]["notifications"])
+    assert data["data"]["notifications"][0]["read"] is False
+    filtered = client.get("/api/notifications?unreadOnly=true", headers=headers(alice)).json()
+    assert len(filtered["data"]["notifications"]) == 1
+    assert client.get("/api/notifications", headers=headers(nobody)).json() == {"status": "ok", "data": {"notifications": []}}
+    assert len(client.get("/api/notifications?userId=" + str(alice), headers=headers(bob)).json()["data"]["notifications"]) == 1
+    # A fresh interpreter and connection must observe the committed rows.
+    result = subprocess.run([sys.executable, "-c", "import sys; from uuid import UUID; from app.notifications.repository import NotificationRepository; print(len(NotificationRepository(sys.argv[1]).list_for_recipient(UUID(sys.argv[2]))))", DB_URL, str(alice)], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "2"
+    migrate(DB_URL)
+    assert len(NotificationRepository(DB_URL).list_for_recipient(alice)) == 2
+
+
+def test_unavailable_database(client, monkeypatch):
+    monkeypatch.setattr(settings, "notifications_database_url", "")
+    response = client.get("/api/notifications", headers=headers(uuid4()))
+    assert response.status_code == 503
+    assert response.json() == {"status": "error", "code": "NOTIFICATIONS_UNAVAILABLE", "message": "Notifications are temporarily unavailable"}

@@ -1,0 +1,66 @@
+"""PostgreSQL repository used by the notification subscriber and HTTP API."""
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field
+
+
+class Notification(BaseModel):
+    """Public notification fields."""
+
+    id: UUID
+    recipient: UUID
+    channel: str
+    subject: str
+    body: str
+    read: bool
+    created_at: datetime
+
+
+class NotificationInput(BaseModel):
+    """One recipient and one stable event identifier supplied by the subscriber."""
+
+    event_id: str = Field(min_length=1)
+    recipient: UUID
+    channel: str = Field(min_length=1)
+    subject: str
+    body: str
+
+
+class NotificationRepository:
+    """Persist and retrieve notifications in the dedicated Module 4 database."""
+
+    def __init__(self, database_url: str):
+        self.database_url = database_url
+
+    def store(self, notification: NotificationInput) -> bool:
+        """Store a delivery; return False if this event/recipient already exists.
+
+        The caller must acknowledge its message only after this call succeeds.
+        Database failures propagate so the message can be retried.
+        """
+        with psycopg.connect(self.database_url) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO notifications (id, event_id, recipient, channel, subject, body)
+                       VALUES (%s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (event_id, recipient) DO NOTHING RETURNING id""",
+                    (uuid4(), notification.event_id, notification.recipient,
+                     notification.channel, notification.subject, notification.body),
+                )
+                return cursor.fetchone() is not None
+
+    def list_for_recipient(self, recipient: UUID, unread_only: bool = False) -> list[Notification]:
+        """Return only the recipient's notifications, newest first."""
+        with psycopg.connect(self.database_url, row_factory=dict_row) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT id, recipient, channel, subject, body, read, created_at
+                       FROM notifications WHERE recipient = %s AND (%s = false OR read = false)
+                       ORDER BY created_at DESC, id DESC""",
+                    (recipient, unread_only),
+                )
+                return [Notification.model_validate(row) for row in cursor.fetchall()]

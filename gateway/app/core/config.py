@@ -120,6 +120,8 @@ class Settings(BaseSettings):
         validation_alias="UPSTREAM_POOL_TIMEOUT_SECONDS",
     )
 
+    notifications_database_url: str = Field(default="", validation_alias="NOTIFICATIONS_DATABASE_URL")
+
     jwt_secret: str = Field(default="", validation_alias="JWT_SECRET")
     jwt_secret_file: str = Field(default="", validation_alias="JWT_SECRET_FILE")
     jwt_issuer: str = Field(default="", validation_alias="JWT_ISSUER")

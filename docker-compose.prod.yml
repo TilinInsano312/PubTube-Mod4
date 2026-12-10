@@ -1,6 +1,23 @@
 name: pubtube-mod4
 
 services:
+  module4-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${M4_POSTGRES_USER:?M4_POSTGRES_USER required}"
+      POSTGRES_PASSWORD: "${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}"
+      POSTGRES_DB: "${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"
+    volumes:
+      - module4-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - module4-internal
+
   module1-api:
     image: ghcr.io/sebasinmas/pubtube-modulo1:develop
     restart: unless-stopped
@@ -280,7 +297,9 @@ services:
       pubtube.logs.module1: "true"
       pubtube.logs.module2: "true"
       pubtube.logs.module3: "true"
+    command: [sh, -c, 'python -m app.notifications.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port "$$GATEWAY_PORT" --no-access-log']
     environment:
+      NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:?M4_POSTGRES_USER required}:${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}@module4-db:5432/${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       GATEWAY_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       DASHBOARD_URL: "http://dashboard-api:${DASHBOARD_PORT:-8004}"
@@ -304,7 +323,10 @@ services:
       - jwt_secret
     networks:
       - pubtube-network
+      - module4-internal
     depends_on:
+      module4-db:
+        condition: service_healthy
       dashboard-api:
         condition: service_healthy
       otel-collector:
@@ -465,6 +487,8 @@ services:
       - logs-public
 
 networks:
+  module4-internal:
+    internal: true
   pubtube-network:
     name: pubtube-network
   module1-internal:
@@ -486,6 +510,7 @@ secrets:
     file: ./secrets/dozzle_users.yml
 
 volumes:
+  module4-pg-data:
   wud-data:
   module1-pg-data:
   module1-garage-data:

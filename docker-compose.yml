@@ -1,9 +1,28 @@
 services:
+  module4-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${M4_POSTGRES_USER:-module4}"
+      POSTGRES_PASSWORD: "${M4_POSTGRES_PASSWORD:-local_password}"
+      POSTGRES_DB: "${M4_POSTGRES_DB:-module4}"
+    volumes:
+      - module4-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - module4-internal
+
   gateway:
     build:
       context: ./gateway
       dockerfile: Dockerfile
+    command: [sh, -c, 'python -m app.notifications.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port "$$GATEWAY_PORT" --no-access-log']
     environment:
+      NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:-module4}:${M4_POSTGRES_PASSWORD:-local_password}@module4-db:5432/${M4_POSTGRES_DB:-module4}"
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       GATEWAY_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       DASHBOARD_URL: "http://dashboard-api:${DASHBOARD_PORT:-8004}"
@@ -37,7 +56,10 @@ services:
       - "${GATEWAY_PORT:-8000}:${GATEWAY_PORT:-8000}"
     networks:
       - pubtube-network
+      - module4-internal
     depends_on:
+      module4-db:
+        condition: service_healthy
       dashboard-api:
         condition: service_healthy
       otel-collector:
@@ -128,5 +150,10 @@ services:
       - pubtube-network
 
 networks:
+  module4-internal:
+    internal: true
   pubtube-network:
     name: pubtube-network
+
+volumes:
+  module4-pg-data:

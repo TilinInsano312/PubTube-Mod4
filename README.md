@@ -72,3 +72,7 @@ El Compose de producción valida JWT en `/api/content/...`, `/api/events/...` y 
 Para que M1, M2 y M3 consulten los logs de sus APIs y del Gateway en la VPS hay un visor Dozzle con cuentas filtradas por módulo. La configuración y el procedimiento de alta están en [`docs/log-access.md`](docs/log-access.md).
 
 Las decisiones de arquitectura vigentes están registradas en [`adr/`](adr/): [pipeline CI/CD](adr/ADR-0007-pipeline-github-actions-ghcr.md), [despliegue en la VPS](adr/ADR-0008-despliegue-vps-compose-wud.md) y [acceso filtrado a logs](adr/ADR-0009-acceso-logs-dozzle.md).
+
+### Notificaciones de usuario
+
+El Gateway ofrece `GET /api/notifications` para usuarios autenticados, con filtro opcional `unreadOnly`. La configuración de PostgreSQL propio, migraciones, ejemplos HTTP y la interfaz para el suscriptor están en [docs/notifications.md](docs/notifications.md).
