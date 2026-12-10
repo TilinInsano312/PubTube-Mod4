@@ -1,6 +1,7 @@
 """Centralized settings for the PubTube API Gateway."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import AliasChoices, Field
 from pydantic import model_validator
@@ -40,6 +41,62 @@ class Settings(BaseSettings):
     module3_url: str = Field(
         default="http://localhost:8003",
         validation_alias="MODULE3_URL",
+    )
+
+    events_source: Literal["mock", "rabbitmq"] = Field(
+        default="mock",
+        validation_alias="EVENTS_SOURCE",
+    )
+    events_heartbeat_seconds: float = Field(
+        default=15.0,
+        gt=0,
+        validation_alias="EVENTS_HEARTBEAT_SECONDS",
+    )
+    events_stream_retry_milliseconds: int = Field(
+        default=3000,
+        ge=100,
+        validation_alias="EVENTS_STREAM_RETRY_MILLISECONDS",
+    )
+    events_replay_size: int = Field(
+        default=256,
+        ge=1,
+        validation_alias="EVENTS_REPLAY_SIZE",
+    )
+    events_subscription_queue_size: int = Field(
+        default=128,
+        ge=1,
+        validation_alias="EVENTS_SUBSCRIPTION_QUEUE_SIZE",
+    )
+    events_mock_interval_seconds: float = Field(
+        default=0.0,
+        ge=0,
+        validation_alias="EVENTS_MOCK_INTERVAL_SECONDS",
+    )
+    rabbitmq_url: str = Field(
+        default="",
+        validation_alias="RABBITMQ_URL",
+    )
+    rabbitmq_exchange: str = Field(
+        default="pubtube.events",
+        validation_alias="RABBITMQ_EXCHANGE",
+    )
+    rabbitmq_queue: str = Field(
+        default="pubtube.gateway.module4",
+        validation_alias="RABBITMQ_QUEUE",
+    )
+    rabbitmq_routing_keys: str = Field(
+        default="video.uploaded,metadata.updated,publish.*",
+        validation_alias="RABBITMQ_ROUTING_KEYS",
+    )
+    rabbitmq_prefetch_count: int = Field(
+        default=50,
+        ge=1,
+        validation_alias="RABBITMQ_PREFETCH_COUNT",
+    )
+    rabbitmq_reconnect_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        validation_alias="RABBITMQ_RECONNECT_SECONDS",
     )
 
     upstream_connect_timeout_seconds: float = Field(
@@ -130,6 +187,16 @@ class Settings(BaseSettings):
             if not self.jwt_secret:
                 raise ValueError("JWT_SECRET_FILE is empty")
         return self
+
+    @property
+    def rabbitmq_routing_key_list(self) -> tuple[str, ...]:
+        """Return configured RabbitMQ topic bindings without empty entries."""
+
+        return tuple(
+            routing_key.strip()
+            for routing_key in self.rabbitmq_routing_keys.split(",")
+            if routing_key.strip()
+        )
 
 
 settings = Settings()

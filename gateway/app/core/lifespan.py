@@ -7,6 +7,7 @@ import httpx
 from fastapi import FastAPI
 
 from ..services.upstreams import UpstreamService
+from ..events.runtime import build_event_runtime
 from .config import settings
 
 
@@ -37,9 +38,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             None,
         ),
     )
+    event_runtime = build_event_runtime(settings)
+    app.state.event_runtime = event_runtime
+    await event_runtime.start()
     try:
         yield
     finally:
+        await event_runtime.stop()
         await client.aclose()
         tracing_runtime = getattr(app.state, "tracing_runtime", None)
         if tracing_runtime is not None:

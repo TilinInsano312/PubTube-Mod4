@@ -2,7 +2,7 @@
 
 from starlette.requests import Request
 
-from prometheus_client import REGISTRY, Counter, Histogram
+from prometheus_client import REGISTRY, Counter, Gauge, Histogram
 
 
 METRICS_REGISTRY = REGISTRY
@@ -17,6 +17,26 @@ REQUEST_DURATION = Histogram(
     "pubtube_gateway_request_duration_seconds",
     "HTTP request duration in seconds for the PubTube Gateway.",
     ("method", "route"),
+)
+EVENT_STREAM_CONNECTIONS = Gauge(
+    "pubtube_gateway_event_stream_connections",
+    "Currently active event stream connections.",
+    ("transport",),
+)
+EVENTS_STREAMED = Counter(
+    "pubtube_gateway_events_streamed_total",
+    "Events delivered through the Gateway event stream.",
+    ("event_type",),
+)
+EVENT_STREAM_ERRORS = Counter(
+    "pubtube_gateway_event_stream_errors_total",
+    "Errors encountered while consuming or serving the Gateway event stream.",
+    ("transport", "error_code"),
+)
+EVENT_LAG = Histogram(
+    "pubtube_gateway_event_lag_seconds",
+    "Age in seconds of events when delivered through the Gateway event stream.",
+    ("event_type",),
 )
 
 

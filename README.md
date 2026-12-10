@@ -40,6 +40,12 @@ variables de cada servicio están descritas en su `.env.example`. Desde la raíz
 `.\.venv\Scripts\python.exe -m pytest -q` ejecuta las pruebas de Gateway,
 dashboard e integración. El frontend aún no está implementado.
 
+## Timeline de eventos
+
+El canal SSE autenticado `GET /api/events/stream` entrega el timeline en tiempo
+real, con replay por `Last-Event-ID`, heartbeat, filtros por `correlationId` y
+fuente mock/RabbitMQ configurable. Consulta el [contrato del stream](docs/events-stream.md).
+
 ## Prometheus local
 
 Levanta el Gateway y Prometheus con `docker compose up --build -d`. Prometheus queda en <http://localhost:9090> y las metricas del Gateway en <http://localhost:8000/metrics>. Comprueba la salud con `curl -fsS http://localhost:9090/-/healthy` y el scrape en `curl -fsS http://localhost:9090/api/v1/targets` (el job `pubtube-gateway` debe indicar `up`). `GATEWAY_PORT` define el puerto real de escucha del Gateway y se publica en el mismo puerto del host; Prometheus adapta automáticamente su target a ese valor. Por ejemplo, `GATEWAY_PORT=8010 docker compose up --build -d` publica el Gateway en `http://localhost:8010`. El puerto web de Prometheus se puede cambiar con `PROMETHEUS_PORT`.

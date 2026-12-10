@@ -108,6 +108,9 @@ class JsonLogFormatter(logging.Formatter):
         "errorType",
         "upstreamService",
         "upstreamStatusCode",
+        "eventType",
+        "transport",
+        "errorReason",
     )
 
     def __init__(
