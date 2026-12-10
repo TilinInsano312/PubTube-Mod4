@@ -6,10 +6,14 @@ Set TEST_NOTIFICATIONS_DATABASE_URL to a disposable PostgreSQL database.
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "notifications-service"))
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import jwt
+import httpx
 import psycopg
 import pytest
 from fastapi import FastAPI
@@ -19,8 +23,11 @@ from app.api.router import api_router
 from app.core.config import settings
 from app.middleware.correlation_id import CorrelationIdMiddleware
 from app.middleware.jwt_auth import JWTAuthenticationMiddleware
-from app.notifications.migrate import migrate
-from app.notifications.repository import NotificationInput, NotificationRepository
+from app.api.dependencies import get_upstream_service
+from app.services.upstreams import UpstreamService
+from notifications_app.main import app as notifications_app
+from notifications_app.migrate import migrate
+from notifications_app.repository import NotificationInput, NotificationRepository
 
 SECRET = "test-only-notifications-secret-at-least-32-bytes"
 DB_URL = os.getenv("TEST_NOTIFICATIONS_DATABASE_URL", "")
@@ -41,11 +48,19 @@ def client(monkeypatch):
     monkeypatch.setattr(settings, "jwt_issuer", "")
     monkeypatch.setattr(settings, "jwt_audience", "")
     monkeypatch.setattr(settings, "public_test_routes", True)
-    monkeypatch.setattr(settings, "notifications_database_url", DB_URL)
+    monkeypatch.setattr(settings, "notifications_url", "http://notifications")
+    monkeypatch.setenv("NOTIFICATIONS_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("JWT_SECRET", SECRET)
+    monkeypatch.setenv("JWT_SECRET_FILE", "")
+    monkeypatch.setenv("JWT_ISSUER", "")
+    monkeypatch.setenv("JWT_AUDIENCE", "")
     app = FastAPI()
     app.add_middleware(JWTAuthenticationMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
     app.include_router(api_router)
+    upstream = UpstreamService(client=httpx.AsyncClient(transport=httpx.ASGITransport(app=notifications_app)),
+                               timeout=httpx.Timeout(5), config=settings)
+    app.dependency_overrides[get_upstream_service] = lambda: upstream
     with TestClient(app) as test_client:
         yield test_client
 
@@ -101,14 +116,14 @@ def test_queries_idempotency_and_restart(client, repository):
     assert client.get("/api/notifications", headers=headers(nobody)).json() == {"status": "ok", "data": {"notifications": []}}
     assert len(client.get("/api/notifications?userId=" + str(alice), headers=headers(bob)).json()["data"]["notifications"]) == 1
     # A fresh interpreter and connection must observe the committed rows.
-    result = subprocess.run([sys.executable, "-c", "import sys; from uuid import UUID; from app.notifications.repository import NotificationRepository; print(len(NotificationRepository(sys.argv[1]).list_for_recipient(UUID(sys.argv[2]))))", DB_URL, str(alice)], capture_output=True, text=True, check=True)
+    result = subprocess.run([sys.executable, "-c", "import sys; from uuid import UUID; from notifications_app.repository import NotificationRepository; print(len(NotificationRepository(sys.argv[1]).list_for_recipient(UUID(sys.argv[2]))))", DB_URL, str(alice)], capture_output=True, text=True, check=True, env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "notifications-service")})
     assert result.stdout.strip() == "2"
     migrate(DB_URL)
     assert len(NotificationRepository(DB_URL).list_for_recipient(alice)) == 2
 
 
 def test_unavailable_database(client, monkeypatch):
-    monkeypatch.setattr(settings, "notifications_database_url", "")
+    monkeypatch.setenv("NOTIFICATIONS_DATABASE_URL", "")
     response = client.get("/api/notifications", headers=headers(uuid4()))
     assert response.status_code == 503
     assert response.json() == {"status": "error", "code": "NOTIFICATIONS_UNAVAILABLE", "message": "Notifications are temporarily unavailable"}

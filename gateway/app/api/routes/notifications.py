@@ -1,38 +1,47 @@
-"""Authenticated notification query."""
+"""Authenticated Gateway route for the private notification service."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-import psycopg
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Security
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel
-from fastapi import Security
 
-from ...core.config import settings
-from ...notifications.repository import Notification, NotificationRepository
+from ...clients.errors import UpstreamError
+from ...services.upstreams import UpstreamModule, UpstreamService
+from ..dependencies import get_upstream_service
 from ..errors import standard_error
+from .proxy import _response_from_upstream
 
 router = APIRouter(tags=["notifications"])
 bearer = HTTPBearer(auto_error=False)
 
 
+class Notification(BaseModel):
+    """Public notification fields."""
+    id: UUID
+    recipient: UUID
+    channel: str
+    subject: str
+    body: str
+    read: bool
+    created_at: datetime
+
+
 class NotificationsData(BaseModel):
     """Collection returned by the endpoint."""
-
     notifications: list[Notification]
 
 
 class NotificationsResponse(BaseModel):
     """Successful response envelope."""
-
     status: Literal["ok"] = "ok"
     data: NotificationsData
 
 
 class ErrorResponse(BaseModel):
     """Standard service error envelope."""
-
     status: Literal["error"]
     code: str
     message: str
@@ -40,7 +49,6 @@ class ErrorResponse(BaseModel):
 
 class AuthError(BaseModel):
     """Authentication failure returned by the gateway middleware."""
-
     detail: str
 
 
@@ -48,22 +56,25 @@ class AuthError(BaseModel):
     "/notifications", response_model=NotificationsResponse,
     responses={401: {"model": AuthError, "description": "Missing or invalid JWT"},
                403: {"model": ErrorResponse, "description": "User identity required"},
-               503: {"model": ErrorResponse, "description": "Notification database unavailable"}},
+               503: {"model": ErrorResponse, "description": "Notifications service unavailable"}},
     dependencies=[Security(bearer)],
 )
-def get_notifications(request: Request, unread_only: bool = Query(False, alias="unreadOnly")):
-    """List notifications for the verified user subject, never a client-provided ID."""
+async def get_notifications(request: Request, unread_only: bool = Query(False, alias="unreadOnly"),
+                            upstream: UpstreamService = Depends(get_upstream_service)):
+    """Verify user identity and forward the original token to the private service."""
     claims = request.state.jwt_claims
     try:
         if claims.get("kind") != "user":
             raise ValueError("User token required")
-        recipient = UUID(claims["sub"])
+        UUID(claims["sub"])
     except (ValueError, KeyError, TypeError, AttributeError):
         return standard_error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
-    if not settings.notifications_database_url:
-        return standard_error(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are temporarily unavailable")
     try:
-        notifications = NotificationRepository(settings.notifications_database_url).list_for_recipient(recipient, unread_only)
-    except psycopg.Error:
+        response = await upstream.client_for(UpstreamModule.NOTIFICATIONS).request(
+            "GET", "/notifications", headers={"Authorization": request.headers["authorization"]},
+            params={"unreadOnly": str(unread_only).lower()},
+            correlation_id=getattr(request.state, "correlation_id", None), raise_for_status=False,
+        )
+    except (UpstreamError, ValueError):
         return standard_error(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are temporarily unavailable")
-    return NotificationsResponse(data=NotificationsData(notifications=notifications))
+    return _response_from_upstream(response)

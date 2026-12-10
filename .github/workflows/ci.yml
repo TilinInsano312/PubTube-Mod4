@@ -19,6 +19,8 @@ jobs:
             source: app
           - service: dashboard-api
             source: dashboard_app
+          - service: notifications-service
+            source: notifications_app
     services:
       postgres:
         image: postgres:16-alpine
@@ -113,6 +115,9 @@ jobs:
       - name: Build gateway image
         run: docker build --tag pubtube-gateway:ci ./gateway
 
+      - name: Build notifications image
+        run: docker build --tag pubtube-notifications:ci ./notifications-service
+
       - name: Build dashboard image
         run: docker build --tag pubtube-dashboard:ci ./dashboard-api
 
@@ -152,6 +157,8 @@ jobs:
             tag: develop
           - service: dashboard-api
             tag: dashboard-develop
+          - service: notifications-service
+            tag: notifications-develop
     needs: docker
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     permissions:

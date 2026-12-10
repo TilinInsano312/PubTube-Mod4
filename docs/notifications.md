@@ -14,18 +14,20 @@ Sin filtro se devuelven todas, ordenadas por creación descendente; `unreadOnly=
 
 Para una VPS ya configurada, [m4-vps.env.example](m4-vps.env.example) contiene solo las variables nuevas que se agregan al `.env` existente. No contiene credenciales reales.
 
-Compose local crea PostgreSQL 16 privado en `module4-internal`, con volumen `module4-pg-data`. Los valores locales se pueden configurar con `M4_POSTGRES_USER`, `M4_POSTGRES_PASSWORD` y `M4_POSTGRES_DB`; en producción son obligatorios y deben suministrarse desde el entorno de despliegue. No usar credenciales locales en producción. Debido a que Compose construye una URL, usar credenciales seguras que no requieran codificación URL o configurar una URL correctamente codificada al ejecutar fuera de Compose. El servicio espera el healthcheck y aplica migraciones antes de iniciar el Gateway. La migración versionada es transaccional, serializada con advisory lock e idempotente. Respalde el volumen antes de actualizar; no editar migraciones ya aplicadas, añadir nuevas versiones.
+El servicio independiente `notifications-service` es dueño de PostgreSQL y las migraciones. El Gateway valida el JWT y lo reenvía al servicio por la red privada; el servicio vuelve a validar firma, expiración, `kind` y `sub`, sin confiar en cabeceras de identidad. Compose crea PostgreSQL 16 privado en `module4-internal`, con volumen `module4-pg-data`. Los valores locales se pueden configurar con `M4_POSTGRES_USER`, `M4_POSTGRES_PASSWORD` y `M4_POSTGRES_DB`; en producción son obligatorios y deben suministrarse desde el entorno de despliegue. No usar credenciales locales en producción. Debido a que Compose construye una URL, usar credenciales seguras que no requieran codificación URL o configurar una URL correctamente codificada al ejecutar fuera de Compose. El servicio espera el healthcheck de PostgreSQL, aplica migraciones antes de arrancar y el Gateway espera el healthcheck del servicio. La migración versionada es transaccional, serializada con advisory lock e idempotente. Respalde el volumen antes de actualizar; no editar migraciones ya aplicadas, añadir nuevas versiones.
 
 ```sh
-# Docker local: inicia base, migra y arranca Gateway y dependencias
-docker compose up --build -d gateway
-# Ejecución local con PostgreSQL accesible y un entorno virtual
-python -m pip install -r gateway/requirements-dev.txt
-cd gateway
+# Docker local: inicia base, servicio de notificaciones y Gateway
+JWT_SECRET='clave-local-de-al-menos-32-caracteres' docker compose up --build -d gateway
+# El servicio se puede ejecutar independientemente con PostgreSQL accesible:
+python -m pip install -r notifications-service/requirements-dev.txt
+cd notifications-service
 export NOTIFICATIONS_DATABASE_URL='postgresql://module4:local_password@localhost:5432/module4'
-python -m app.notifications.migrate
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-# Usar un JWT de usuario de M3 válido para el secreto y algoritmo configurados
+export JWT_SECRET='clave-local-de-al-menos-32-caracteres'
+python -m notifications_app.migrate
+uvicorn notifications_app.main:app --host 127.0.0.1 --port 8005
+# En otra terminal, configurar NOTIFICATIONS_URL=http://localhost:8005 y JWT_SECRET
+# iguales en el Gateway. Usar un JWT de usuario de M3 válido.
 curl -H "Authorization: Bearer $USER_TOKEN" 'http://localhost:8000/api/notifications?unreadOnly=true'
 ```
 
@@ -40,11 +42,11 @@ Las pruebas truncan `notifications`: nunca apuntar a datos compartidos. CI crea 
 
 ## Interfaz para US-D2.T1
 
-El suscriptor debe comprobar el contrato de eventos, determinar destinatarios autorizados y entregar un UUID de usuario por destinatario. Usar el identificador estable del evento, no uno nuevo por entrega. Por ejemplo, desde código síncrono:
+El suscriptor deberá integrarse en el proceso/paquete del servicio de notificaciones o usar una interfaz interna acordada; no se ha expuesto ningún endpoint público de escritura. Debe comprobar el contrato de eventos, determinar destinatarios autorizados y entregar un UUID de usuario por destinatario. Usar el identificador estable del evento, no uno nuevo por entrega. Por ejemplo, desde código síncrono:
 
 ```python
 from uuid import UUID
-from app.notifications.repository import NotificationInput, NotificationRepository
+from notifications_app.repository import NotificationInput, NotificationRepository
 
 repository = NotificationRepository(database_url)
 inserted = repository.store(NotificationInput(

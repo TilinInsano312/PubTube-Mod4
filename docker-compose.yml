@@ -16,13 +16,34 @@ services:
     networks:
       - module4-internal
 
+  notifications-service:
+    build:
+      context: ./notifications-service
+    restart: unless-stopped
+    environment:
+      NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:-module4}:${M4_POSTGRES_PASSWORD:-local_password}@module4-db:5432/${M4_POSTGRES_DB:-module4}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
+    networks:
+      - module4-internal
+    depends_on:
+      module4-db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
   gateway:
     build:
       context: ./gateway
       dockerfile: Dockerfile
-    command: [sh, -c, 'python -m app.notifications.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port "$$GATEWAY_PORT" --no-access-log']
     environment:
-      NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:-module4}:${M4_POSTGRES_PASSWORD:-local_password}@module4-db:5432/${M4_POSTGRES_DB:-module4}"
+      NOTIFICATIONS_URL: "http://notifications-service:8005"
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       GATEWAY_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       DASHBOARD_URL: "http://dashboard-api:${DASHBOARD_PORT:-8004}"
@@ -43,6 +64,8 @@ services:
       RABBITMQ_RECONNECT_SECONDS: "${RABBITMQ_RECONNECT_SECONDS:-5}"
       JWT_SECRET: "${JWT_SECRET:-}"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
       GATEWAY_PUBLIC_TEST_ROUTES: "${GATEWAY_PUBLIC_TEST_ROUTES:-true}"
       RATE_LIMIT_REQUESTS: "${RATE_LIMIT_REQUESTS:-60}"
       RATE_LIMIT_WINDOW_SECONDS: "${RATE_LIMIT_WINDOW_SECONDS:-60}"
@@ -58,7 +81,7 @@ services:
       - pubtube-network
       - module4-internal
     depends_on:
-      module4-db:
+      notifications-service:
         condition: service_healthy
       dashboard-api:
         condition: service_healthy

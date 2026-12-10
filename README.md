@@ -75,4 +75,4 @@ Las decisiones de arquitectura vigentes están registradas en [`adr/`](adr/): [p
 
 ### Notificaciones de usuario
 
-El Gateway ofrece `GET /api/notifications` para usuarios autenticados, con filtro opcional `unreadOnly`. La configuración de PostgreSQL propio, migraciones, ejemplos HTTP y la interfaz para el suscriptor están en [docs/notifications.md](docs/notifications.md).
+El Gateway enruta `GET /api/notifications` al servicio independiente de notificaciones para usuarios autenticados, con filtro opcional `unreadOnly`. La configuración de PostgreSQL propio, migraciones, ejemplos HTTP y la interfaz para el suscriptor están en [docs/notifications.md](docs/notifications.md).

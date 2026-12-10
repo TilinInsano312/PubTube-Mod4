@@ -4,7 +4,7 @@ from pathlib import Path
 
 import psycopg
 
-from ..core.config import settings
+import os
 
 
 def migrate(database_url: str) -> None:
@@ -23,4 +23,4 @@ def migrate(database_url: str) -> None:
 
 
 if __name__ == "__main__":
-    migrate(settings.notifications_database_url)
+    migrate(os.environ.get("NOTIFICATIONS_DATABASE_URL", ""))
