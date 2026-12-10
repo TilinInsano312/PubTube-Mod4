@@ -1,6 +1,6 @@
 # Integración y despliegue con GHCR y WUD
 
-Cada push a `develop` ejecuta las pruebas del módulo, construye su imagen, comprueba una petición a través de la imagen publicada del Gateway y, si todo pasa, publica `ghcr.io/<owner>/<repo>:develop`. La VPS ejecuta [docker-compose.prod.yml](../docker-compose.prod.yml); WUD detecta el digest nuevo y actualiza el servicio. Los repositorios de los módulos no necesitan SSH ni secretos de producción.
+M1 y M2 publican una imagen `:develop` tras pasar sus pruebas e integración con el Gateway. La VPS ejecuta [docker-compose.prod.yml](../docker-compose.prod.yml); WUD detecta el digest nuevo y actualiza esos servicios. M3 usa la rama `dev` y se construye localmente en la VPS. Los repositorios de los módulos no necesitan SSH ni secretos de producción.
 
 La VPS usa `linux/arm64`. La plantilla publica manifiestos para `linux/amd64` y `linux/arm64`; ambos deben estar presentes en cada imagen que se despliegue aquí.
 
@@ -9,20 +9,20 @@ La VPS usa `linux/arm64`. La plantilla publica manifiestos para `linux/amd64` y 
 | Gateway | `ghcr.io/tilininsano312/pubtube-mod4:develop` | 8000 | `/api/health` |
 | M1 | `ghcr.io/sebasinmas/pubtube-modulo1:develop` | 8000 | `/api/content/health` |
 | M2 | `ghcr.io/carloscienfuegos1/pubtube-modulo2:develop` | 8002 | `/api/events/health` |
-| M3 | `ghcr.io/nahuelcatrileo/dpmod3-2026:develop` | 8003 | `/api/publish/health` |
+| M3 | `pubtube-module3:local` (construida de `dev` en la VPS) | 8000 | `/api/publish/health` |
 
-Para que Actions de los módulos descargue el Gateway y la VPS descargue las cuatro imágenes sin un PAT compartido, los propietarios deben cambiar a **público** cada paquete GHCR después de su primera publicación. GitHub crea paquetes privados por defecto. Si alguna imagen debe ser privada, se necesita acceso de lectura al paquete desde el workflow consumidor y autenticación GHCR de solo lectura en la VPS; los equipos siguen sin recibir credenciales SSH.
+Para que Actions de los módulos descargue el Gateway y la VPS descargue las imágenes disponibles sin un PAT compartido, los propietarios deben cambiar a **público** cada paquete GHCR después de su primera publicación. GitHub crea paquetes privados por defecto. M3 no tiene rama `develop`: su rama de integración es `dev`, que se construye directamente en la VPS arm64; WUD no actualiza esa imagen local. Cuando M3 publique arm64, podrá usar su paquete GHCR y WUD.
 
 ## Instrucciones para los tres equipos
 
 1. Implementar una API HTTP en `0.0.0.0` con `GET /health` (2xx). Mantener sus pruebas y dependencias efímeras de CI.
-2. Copiar [la plantilla de Actions](../examples/module-gateway-ci.yml) a `.github/workflows/gateway-integration.yml`. Adaptar el arranque del módulo y su smoke test. La plantilla descarga la imagen del Gateway, usa un JWT ficticio de CI y publica con `GITHUB_TOKEN`/`packages: write` solo tras pasar la integración en un push a `develop`.
+2. Copiar [la plantilla de Actions](../examples/module-gateway-ci.yml) a `.github/workflows/gateway-integration.yml`. Adaptar el arranque del módulo y su smoke test. La plantilla descarga la imagen del Gateway, usa un JWT ficticio de CI y publica con `GITHUB_TOKEN`/`packages: write` solo tras pasar la integración. Para M3 hay que adaptar el disparador a `dev`; su despliegue actual sigue construyéndose en la VPS.
 3. Configurar estas variables de Actions:
 
 | Variable | M1 | M2 | M3 |
 | --- | --- | --- | --- |
 | `MODULE_SLOT` | `1` | `2` | `3` |
-| `MODULE_PORT` | `8000` | `8002` | `8003` |
+| `MODULE_PORT` | `8000` | `8002` | `8000` |
 | `GATEWAY_SMOKE_PATH` | `/api/content/health` | `/api/events/health` | `/api/publish/health` |
 
 No configuren `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `GATEWAY_REPO_TOKEN`, `JWT_SECRET` ni contraseñas reales en Actions. `GITHUB_TOKEN` lo entrega GitHub automáticamente. La plantilla usa `docker run` para una API autónoma: M1 necesita levantar PostgreSQL y Garage efímeros; M2 necesita RabbitMQ para las pruebas que lo requieran. Esos servicios son parte del CI del módulo y no usan datos de producción.
@@ -31,27 +31,109 @@ No configuren `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOST
 
 - M1: `POST /api/content/init`, `GET /api/content/{sessionId}/part/{partNumber}`, `GET /api/content/upload/{sessionId}/status` y `POST /api/content/upload/{sessionId}/complete`, publicados bajo `/api/content/...`.
 - M2: `GET /events/{correlation_id}`, publicado como `GET /api/events/{correlation_id}`. RabbitMQ por sí solo no satisface esta API HTTP.
-- M3: `POST /publish/schedule`, `POST /publish/{publication_id}/now` y `GET /publish/{publication_id}/status`, publicados bajo `/api/publish/...`.
+- M3: `POST /api/publish/schedule` y `GET /api/publish/{publication_id}/status` en el servicio, publicados bajo las mismas rutas del Gateway. `POST /api/publish/{publication_id}/now` aún no está implementado por M3.
+- M3 emite JWT mediante `POST /api/auth/token`, que el Gateway publica sin JWT previo. Recibe un formulario `grant_type=client_credentials` y `client_id`/`client_secret` en el formulario o por HTTP Basic. Devuelve `access_token`, `token_type` y `expires_in`. Los clientes deben estar registrados en `AUTH_CLIENTS` de M3.
 - Todos: `GET /health` devuelve 2xx y la API propaga `X-Correlation-Id`.
 
-En producción el Gateway usa `http://module1-api:8000`, `http://module2-api:8002` y `http://module3-api:8003`. Solo el Gateway valida el JWT y recibe la clave de firma; los módulos no publican puertos al host. Si un módulo también necesita validar JWT, el equipo debe acordar una firma asimétrica y distribución de la clave pública.
+En producción el Gateway usa `http://module1-api:8000`, `http://module2-api:8002` y `http://module3-api:8000`. Los módulos no publican puertos al host. El Gateway conserva la validación JWT para las rutas protegidas; el acceso temporal de pruebas de M1, M2 y M3 se controla con `GATEWAY_PUBLIC_TEST_ROUTES`.
+
+### Autenticación y pruebas temporales
+
+La configuración de producción protege por defecto las rutas bajo `/api/content`, `/api/events` y `/api/publish`. Solo para pruebas temporales se puede poner `GATEWAY_PUBLIC_TEST_ROUTES=true` en `/opt/pubtube-mod4/.env` y recrear el Gateway. M3 sigue exigiendo JWT en `/api/publish/*`, aunque se habilite ese modo. Para finalizar la prueba, poner la variable en `false` y recrear el Gateway. `/api/auth/token` permanece público para que los clientes obtengan un token.
+
+```sh
+curl -fsS http://localhost:8000/api/health
+```
+
+Con `GATEWAY_PUBLIC_TEST_ROUTES=true` se pueden consultar `/api/content/health` y `/api/events/health` sin token. `/api/publish/health` necesita un JWT emitido por M3 incluso en ese modo.
 
 ## Estado de los repositorios revisados
 
-| Repositorio | Estado en `main` | Pendiente |
+| Repositorio | Estado verificado | Pendiente |
 | --- | --- | --- |
-| [M1](https://github.com/sebasinmas/pubtube-modulo1) | API NestJS, Dockerfile y Compose con PostgreSQL/Garage; puerto interno 8000. | Añadir `/health`, probar API y dependencias en Actions, publicar `:develop`. En producción debe quitar la publicación del puerto 8000 de la API. |
-| [M2](https://github.com/CarlosCienfuegos1/PubTube-Modulo2) | Envelope/eventos Python y Compose de RabbitMQ; sin API HTTP ni Dockerfile. | Implementar `/health` y `GET /events/{correlation_id}`, Dockerfile y pruebas; publicar `:develop`. |
-| [M3](https://github.com/NahuelCatrileo/DPMod3-2026) | Documentación y Compose de marcador; sin aplicación ni Dockerfile. | Implementar API, `/health`, rutas de publicación, Dockerfile y pruebas; publicar `:develop`. |
+| [M1](https://github.com/sebasinmas/pubtube-modulo1) | API NestJS, `/health`, pipeline e imagen pública `:develop`. | Integrado en el Compose de producción; aplicar migraciones antes del primer arranque y de cambios de esquema. |
+| [M2](https://github.com/CarlosCienfuegos1/PubTube-Modulo2) | API FastAPI, Event Store PostgreSQL, consumidor RabbitMQ, pipeline e imagen pública multi-arquitectura `:develop`. | Integrado en el Compose de producción; mantener sus credenciales y volúmenes privados. |
+| [M3](https://github.com/NahuelCatrileo/DPMod3-2026) | API FastAPI, `/health`, programación, estado, PostgreSQL, emisión y validación JWT; rama de integración `dev`. | Publicar arm64 y completar `/now`, YouTube real y transporte de eventos si se requieren. |
 
-Las ramas por defecto son `main`: cada equipo debe usar `develop` para activar la publicación. Hasta que existan las imágenes y APIs de M1/M2/M3, no se pueden iniciar esos servicios en la VPS.
+Las ramas por defecto son `main`: M1, M2 y el Gateway usan `develop` para activar la publicación; M3 usa `dev`. WUD actualiza M1, M2 y el Gateway cuando cambia el digest de sus imágenes `:develop`; M3 continúa construyéndose localmente en la VPS.
+
+## Servicio Dashboard del módulo D
+
+El Dashboard se construye y publica por separado del Gateway con el tag
+`ghcr.io/tilininsano312/pubtube-mod4:dashboard-develop`. El Compose de producción
+lo conecta a la misma red privada y WUD vigila su digest de forma independiente.
+El puerto `DASHBOARD_PORT` (8004 por defecto) no se publica en el host; el
+Gateway usa `DASHBOARD_URL=http://dashboard-api:<puerto>`.
+
+`GET /api/dashboard` es público y mantiene rate limiting, independientemente
+de `GATEWAY_PUBLIC_TEST_ROUTES`. M1/M2/M3 conservan sus reglas existentes. El
+Dashboard no monta secretos JWT. Una consulta válida devuelve 503 mientras
+no se registre una fuente de publicaciones de M3 según el contrato acordado.
+El contrato y los pasos de integración están en [dashboard-api.md](dashboard-api.md).
 
 ## VPS
 
-Instalar [docker-compose.prod.yml](../docker-compose.prod.yml) en `/opt/pubtube-mod4` junto con los archivos de observabilidad. Crear `/opt/pubtube-mod4/secrets/jwt_secret` y `/opt/pubtube-mod4/secrets/wud_admin_password` con valores aleatorios y permisos restringidos antes del primer arranque. El Gateway lee `/run/secrets/jwt_secret` mediante `JWT_SECRET_FILE`; WUD usa el segundo archivo para crear su administrador inicial. `secrets/` está ignorado por Git.
+Instalar [docker-compose.prod.yml](../docker-compose.prod.yml) en `/opt/pubtube-mod4` junto con los archivos de observabilidad. Crear `/opt/pubtube-mod4/secrets/jwt_secret` con `openssl rand -hex 32` y `/opt/pubtube-mod4/secrets/wud_admin_password` con un valor aleatorio; darles permisos restringidos antes del primer arranque. El Gateway lee `/run/secrets/jwt_secret` mediante `JWT_SECRET_FILE` y M3 carga ese mismo secreto como `JWT_SECRET_KEY` al arrancar. WUD usa el segundo archivo para crear su administrador inicial. `secrets/` está ignorado por Git.
 
 WUD monta `/opt/pubtube-mod4` en la misma ruta para que el trigger de Compose encuentre el archivo Compose, los archivos de observabilidad y los secretos cuando recrea los servicios. Tiene acceso al socket Docker; solo el administrador de la VPS debe poder modificar ese Compose. `wud.watch.digest=true` permite detectar cambios del tag fijo `develop`.
 
-Cuando cada módulo publique una imagen funcional, el administrador agrega su API al **mismo Compose** con la imagen de la tabla, alias `moduleN-api` en `pubtube-network`, `restart: unless-stopped` y etiquetas `wud.watch: "true"`, `wud.watch.digest: "true"`, `wud.tag.include: "^develop$"`, `wud.trigger.include: dockercompose.local`. PostgreSQL, Garage y RabbitMQ se definen con volúmenes persistentes y redes privadas. Solo las APIs se conectan a `pubtube-network`; las bases de datos y el broker quedan en una red interna.
+M1, M2 y M3 están en el mismo Compose. Sus APIs usan `module1-api`,
+`module2-api` y `module3-api` en `pubtube-network`; sus bases, Garage y
+RabbitMQ están en redes internas y volúmenes independientes. Ninguna API de
+módulo publica puertos al host. M3 aplica sus propias migraciones Alembic al
+arrancar. M2 arranca un consumidor separado con la misma imagen para declarar
+la topología de RabbitMQ y persistir los eventos en su PostgreSQL.
 
-Los secretos de cada módulo se crean bajo `/opt/pubtube-mod4/secrets/` y se asignan solo al servicio que los necesita. Docker los monta en `/run/secrets/<nombre>`, pero la aplicación debe leer el archivo o una variable `*_FILE` que apunte a él. M1 actualmente construye `DATABASE_URL` desde variables de entorno, así que su equipo debe adaptar ese punto o se debe suministrar un `.env` privado en la VPS. Ningún secreto de JWT, DB, Garage o RabbitMQ entra a la imagen o al workflow.
+El visor de logs para los equipos está documentado en [`docs/log-access.md`](log-access.md). Cada cuenta de Dozzle queda filtrada por la etiqueta de su módulo y solo tiene permisos de lectura de logs.
+
+M1 requiere variables de entorno para PostgreSQL y Garage. Crear `/opt/pubtube-mod4/.env` con `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `GARAGE_RPC_SECRET` y `GARAGE_ADMIN_TOKEN`; restringirlo con `chmod 600`. Las credenciales facilitadas para desarrollo se guardaron solo en el `.env` local ignorado por Git; para producción deben sustituirse por valores nuevos. `DATABASE_URL` se construye dentro del Compose con el host privado `db:5432`. Los secretos JWT y WUD siguen en archivos bajo `secrets/`.
+
+El primer despliegue requiere las migraciones Drizzle: la imagen pública `:develop` de M1 solo contiene las dependencias de producción y no incluye `drizzle-kit`. El perfil `migrate` construye temporalmente la etapa `builder` desde la rama `develop` pública de M1. Ejecutar desde `/opt/pubtube-mod4`:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d db garage
+docker compose -f docker-compose.prod.yml --profile migrate run --rm --build module1-migrate
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec gateway python -c "import urllib.request; print(urllib.request.urlopen('http://module1-api:8000/health').read().decode())"
+```
+
+El último comando comprueba la conectividad interna. Con el modo de pruebas activo también se puede usar `/api/content/health` sin JWT. Repetir la migración antes de actualizar a una versión de M1 que cambie el esquema. Este mecanismo toma `develop` al construir, por lo que la imagen de migración y la de API deben corresponder al mismo commit; antes de una actualización con migraciones, coordinar una versión fijada con el equipo de M1. WUD puede actualizar la API automáticamente pero no ejecuta migraciones: hasta que M1 publique una imagen de migración ligada a la misma versión, las actualizaciones con cambio de esquema requieren coordinación manual.
+
+Garage usa `module1/garage.toml` y el aprovisionador de buckets de M1 copiado en `module1/garage-setup.sh`; el Compose crea `videos`, `thumbnails` y la regla de limpieza de cargas multipart. El S3 interno está en `garage:3900`. Las URLs prefirmadas que genera actualmente M1 contienen ese nombre interno, por lo que un cliente externo no podrá subir partes hasta que M1 admita una URL pública de S3 con firma coherente y se configure una ruta pública hacia Garage.
+
+### Configuración de M2
+
+Crear `/opt/pubtube-mod4/envsModulos/envmodulo2` en la VPS con permisos `600`.
+El archivo es privado y debe contener al menos `RABBITMQ_USER`, `RABBITMQ_PASS`,
+`POSTGRES_DB`, `POSTGRES_USER` y `POSTGRES_PASSWORD`. RabbitMQ, la API y el
+consumidor leen las credenciales de ese mismo archivo. Compose reemplaza los
+hosts y puertos locales por `rabbitmq:5672` y `module2-db:5432`, y no publica
+ninguno de esos servicios al host.
+
+Levantar los servicios de M2 y comprobarlos con:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d rabbitmq module2-db module2-api module2-event-store
+docker compose -f docker-compose.prod.yml ps rabbitmq module2-db module2-api module2-event-store
+docker compose -f docker-compose.prod.yml exec gateway python -c "import urllib.request; print(urllib.request.urlopen('http://module2-api:8002/health').read().decode())"
+```
+
+`module2-event-store` declara la topología de RabbitMQ al iniciar y mantiene el
+consumidor que persiste eventos. La ruta pública `/api/events/health` y las
+consultas `/api/events/{correlation_id}` quedan disponibles sin JWT mientras
+`GATEWAY_PUBLIC_TEST_ROUTES=true`.
+
+### Configuración de M3
+
+Crear `/opt/pubtube-mod4/envsModulos/envmodulo3` en la VPS con los valores privados de M3. El archivo real está ignorado por Git y debe tener permisos `600`. Añadir `M3_POSTGRES_USER`, `M3_POSTGRES_PASSWORD` y `M3_POSTGRES_DB` a `/opt/pubtube-mod4/.env`; deben coincidir con `POSTGRES_*` y con las credenciales de `DATABASE_URL` del archivo de M3. La URL debe usar el host `postgres:5432`, alias privado de `module3-db`. Configurar `AUTH_CLIENTS` en ese archivo con clientes generados por `scripts/generar_cliente.py` de M3. Compose carga `JWT_SECRET_KEY` desde `secrets/jwt_secret` en el arranque de M3, por lo que no se necesita duplicar la clave en `envmodulo3`. `JWT_AUDIENCE` se fija vacío para que los tokens funcionen con el Gateway; `JWT_ALGORITHM` se comparte entre ambos servicios.
+
+El entorno recibido está en `PUBLISHER_MODE=mock` y `EVENT_TRANSPORT=log`: la programación y el scheduler funcionan, pero no publica en YouTube ni entrega eventos a RabbitMQ. Compose fuerza `APP_ENV=prod` al arrancar M3. Las rutas OAuth necesitan un dominio público, credenciales de Google y rutas expuestas por el Gateway antes de habilitar `PUBLISHER_MODE=youtube`.
+
+Después de `docker compose -f docker-compose.prod.yml up -d --build`, comprobar `docker compose -f docker-compose.prod.yml ps module3-api module3-db`. Pedir un token mediante el Gateway y usarlo para consultar `/api/publish/health`:
+
+```sh
+curl -fsS -u 'CLIENT_ID:CLIENT_SECRET' -d 'grant_type=client_credentials' http://localhost:8000/api/auth/token
+curl -fsS -H 'Authorization: Bearer ACCESS_TOKEN' http://localhost:8000/api/publish/health
+```
+
+La imagen local de M3 se reconstruye con `docker compose -f docker-compose.prod.yml build module3-api` al actualizar su rama `dev`; WUD no actualiza esta imagen local.

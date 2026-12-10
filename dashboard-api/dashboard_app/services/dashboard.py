@@ -20,7 +20,7 @@ class DashboardAggregator(Protocol):
 
 
 class PublicationDashboardAdapter:
-    """Expose domain aggregation through the Gateway's count contract."""
+    """Expose domain aggregation through the dashboard HTTP count contract."""
 
     def __init__(self, service: PublicationDashboardService) -> None:
         self._service = service

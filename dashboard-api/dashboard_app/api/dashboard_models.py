@@ -1,4 +1,4 @@
-"""Request and response contracts for the publication dashboard."""
+"""Request and response contracts owned by the publication dashboard."""
 
 import re
 from datetime import date, datetime, time, timezone

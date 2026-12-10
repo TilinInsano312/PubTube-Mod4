@@ -11,6 +11,31 @@ from .proxy import proxy_request, quote_path_segment
 router = APIRouter(tags=["module3"])
 
 
+@router.post("/auth/register", status_code=201)
+@router.post("/auth/login")
+@router.post("/auth/refresh")
+@router.post("/auth/logout", status_code=204)
+@router.get("/auth/me")
+async def user_auth_proxy(
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Forward user authentication without changing the upstream contract."""
+    return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, request.url.path)
+
+
+@router.post("/auth/token")
+async def issue_module3_token(
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Forward client credentials to Module 3's JWT issuer."""
+
+    return await proxy_request(
+        request, upstream_service, UpstreamModule.MODULE3, "/api/auth/token"
+    )
+
+
 @router.get("/publish/health")
 async def module3_health(
     request: Request,
@@ -18,7 +43,9 @@ async def module3_health(
 ) -> Response:
     """Forward a Gateway smoke check to Module 3's health endpoint."""
 
-    return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, "/health")
+    return await proxy_request(
+        request, upstream_service, UpstreamModule.MODULE3, "/health"
+    )
 
 
 @router.post("/publish/schedule")
@@ -32,7 +59,7 @@ async def schedule_publication(
         request,
         upstream_service,
         UpstreamModule.MODULE3,
-        "/publish/schedule",
+        "/api/publish/schedule",
     )
 
 
@@ -44,7 +71,7 @@ async def publish_now(
 ) -> Response:
     """Forward an immediate publication request to Module 3."""
 
-    path = f"/publish/{quote_path_segment(publication_id)}/now"
+    path = f"/api/publish/{quote_path_segment(publication_id)}/now"
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, path)
 
 
@@ -56,5 +83,5 @@ async def publication_status(
 ) -> Response:
     """Forward a publication status query to Module 3."""
 
-    path = f"/publish/{quote_path_segment(publication_id)}/status"
+    path = f"/api/publish/{quote_path_segment(publication_id)}/status"
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, path)

@@ -1,45 +1,20 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from unittest.mock import AsyncMock
 
-import jwt
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.router import api_router
-from app.api.routes.dashboard import get_dashboard_aggregator
-from app.core.config import settings
-from app.main import app
-from app.middleware.correlation_id import CorrelationIdMiddleware
-from app.middleware.jwt_auth import JWTAuthenticationMiddleware
-from app.middleware.rate_limit import RateLimitMiddleware
-
-
-SECRET = "dashboard-tests-only-secret-1234567890"
-
-
-def token(**claims):
-    return jwt.encode(
-        {"sub": "viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5), **claims},
-        SECRET,
-        algorithm="HS256",
-    )
+from dashboard_app.api.routes.dashboard import get_dashboard_aggregator
+from dashboard_app.main import app, create_app
 
 
 @pytest.fixture
-def dashboard(monkeypatch):
-    monkeypatch.setattr(settings, "jwt_secret", SECRET)
-    monkeypatch.setattr(settings, "jwt_algorithm", "HS256")
-    test_app = FastAPI()
-    test_app.include_router(api_router)
-    test_app.add_middleware(JWTAuthenticationMiddleware)
-    test_app.add_middleware(RateLimitMiddleware, max_requests=1000)
-    test_app.add_middleware(CorrelationIdMiddleware)
+def dashboard():
+    test_app = create_app()
     aggregator = AsyncMock()
     aggregator.aggregate.return_value = {"scheduled": 3, "published": 5, "failed": 1}
     test_app.dependency_overrides[get_dashboard_aggregator] = lambda: aggregator
     with TestClient(test_app) as client:
-        client.headers["Authorization"] = f"Bearer {token()}"
         yield client, aggregator
 
 
@@ -103,23 +78,18 @@ def test_empty_aggregation_returns_zero_counts(dashboard):
     assert response.json()["data"] == {"scheduled": 0, "published": 0, "failed": 0}
 
 
-@pytest.mark.parametrize("authorization", [None, "Basic invalid", "Bearer invalid", "expired"])
-def test_dashboard_uses_d1_authentication(dashboard, authorization):
+@pytest.mark.parametrize("authorization", [None, "Basic invalid", "Bearer invalid"])
+def test_dashboard_does_not_require_jwt(dashboard, authorization):
     client, aggregator = dashboard
-    client.headers.pop("Authorization")
-    if authorization == "expired":
-        authorization = "Bearer " + token(exp=datetime.now(timezone.utc) - timedelta(minutes=1))
     response = client.get(
         "/api/dashboard",
-        params={"from": "invalid"},
         headers={"Authorization": authorization} if authorization else {},
     )
-    assert response.status_code == 401
-    assert response.json()["code"] == "UNAUTHORIZED"
-    assert response.json()["status"] == "error"
-    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert "WWW-Authenticate" not in response.headers
     assert "X-Correlation-Id" in response.headers
-    aggregator.aggregate.assert_not_called()
+    aggregator.aggregate.assert_awaited_once_with(from_=None, to=None)
 
 
 def test_missing_aggregator_is_not_a_successful_empty_dashboard(dashboard):
@@ -167,27 +137,13 @@ def test_invalid_aggregates_are_not_exposed(dashboard, counts):
     assert response.json()["code"] == "DASHBOARD_ERROR"
 
 
-def test_rate_limit_keeps_standard_error_and_headers(dashboard):
-    limited_app = FastAPI()
-    limited_app.add_middleware(RateLimitMiddleware, max_requests=1)
-    limited_app.add_middleware(CorrelationIdMiddleware)
-    with TestClient(limited_app) as limited:
-        limited.get("/api/dashboard")
-        response = limited.get("/api/dashboard")
-    assert response.status_code == 429
-    assert response.json()["code"] == "RATE_LIMIT_EXCEEDED"
-    assert response.json()["status"] == "error"
-    assert int(response.headers["Retry-After"]) > 0
-    assert response.headers["X-RateLimit-Remaining"] == "0"
-    assert "X-Correlation-Id" in response.headers
-
-
-def test_dashboard_is_registered_and_documented_in_real_app():
+def test_dashboard_is_public_and_documented_in_real_app():
     schema = app.openapi()
     operation = schema["paths"]["/api/dashboard"]["get"]
     assert {p["name"] for p in operation["parameters"]} == {"from", "to"}
     assert all(not p["required"] for p in operation["parameters"])
-    assert operation["security"] == [{"HTTPBearer": []}]
-    assert {"200", "401", "422", "429", "500", "503", "504"} <= operation["responses"].keys()
+    assert not operation.get("security")
+    assert "401" not in operation["responses"]
+    assert {"200", "422", "500", "503", "504"} <= operation["responses"].keys()
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/DashboardResponse")
     assert operation["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].endswith("/DashboardError")

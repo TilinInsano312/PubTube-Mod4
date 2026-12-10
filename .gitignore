@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 
 # Local Python environments
 .venv/
@@ -11,6 +12,8 @@ venv/
 .env
 !.env.example
 secrets/
+/envsModulos/
+/.env.example
 
 # Graphify generated reports, graphs, caches and intermediate files
 graphify-out/

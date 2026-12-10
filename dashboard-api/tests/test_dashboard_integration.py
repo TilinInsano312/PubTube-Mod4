@@ -3,23 +3,16 @@
 from datetime import datetime, timedelta, timezone
 
 import httpx
-import jwt
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.router import api_router
-from app.core.config import settings
-from app.main import app
-from app.middleware.correlation_id import CorrelationIdMiddleware
-from app.middleware.jwt_auth import JWTAuthenticationMiddleware
-from app.services.publication_dashboard import (
+from dashboard_app.main import app, create_app
+from dashboard_app.services.publication_dashboard import (
     PublicationDashboardService,
     PublicationRecord,
 )
 
 
-SECRET = "test-only-dashboard-integration-secret-123456789"
 BASE_TIME = datetime(2026, 10, 1, tzinfo=timezone.utc)
 
 
@@ -49,21 +42,11 @@ class SimulatedM3Source:
 
 
 @pytest.fixture
-def dashboard_integration(monkeypatch):
-    monkeypatch.setattr(settings, "jwt_secret", SECRET)
-    monkeypatch.setattr(settings, "jwt_algorithm", "HS256")
-    test_app = FastAPI()
-    test_app.include_router(api_router)
-    test_app.add_middleware(JWTAuthenticationMiddleware)
-    test_app.add_middleware(CorrelationIdMiddleware)
+def dashboard_integration():
+    test_app = create_app()
     source = SimulatedM3Source()
     test_app.state.dashboard_aggregator = PublicationDashboardService(source)
     with TestClient(test_app) as client:
-        client.headers["Authorization"] = "Bearer " + jwt.encode(
-            {"sub": "dashboard-viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
-            SECRET,
-            algorithm="HS256",
-        )
         yield client, source
 
 
@@ -174,21 +157,19 @@ def test_m3_failure_crosses_aggregation_and_preserves_standard_error(
     assert source.calls == [(None, None)]
 
 
-def test_d1_blocks_source_access_without_jwt(dashboard_integration):
+def test_public_dashboard_calls_source_without_jwt(dashboard_integration):
     client, source = dashboard_integration
-    client.headers.pop("Authorization")
     response = client.get("/api/dashboard")
-    assert response.status_code == 401
-    assert response.json()["code"] == "UNAUTHORIZED"
-    assert response.headers["WWW-Authenticate"] == "Bearer"
-    assert source.calls == []
+    assert response.status_code == 200
+    assert "WWW-Authenticate" not in response.headers
+    assert source.calls == [(None, None)]
 
 
-def test_real_gateway_serves_registered_domain_aggregation(dashboard_integration, monkeypatch):
-    client, source = dashboard_integration
+def test_real_dashboard_serves_registered_domain_aggregation(dashboard_integration, monkeypatch):
+    _, source = dashboard_integration
     source.records = [publication("real-route", "published")]
     monkeypatch.setattr(app.state, "dashboard_aggregator", PublicationDashboardService(source), raising=False)
-    with TestClient(app) as gateway:
-        response = gateway.get("/api/dashboard", headers={"Authorization": client.headers["Authorization"]})
+    with TestClient(app) as dashboard:
+        response = dashboard.get("/api/dashboard")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "data": {"scheduled": 0, "published": 1, "failed": 0}}

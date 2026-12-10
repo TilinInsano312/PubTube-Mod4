@@ -29,6 +29,35 @@ def create_token() -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
+@pytest.mark.parametrize("action", ["register", "login", "refresh", "logout"])
+def test_user_auth_proxy_preserves_payload_and_session_headers(routing_client, action):
+    client, observed = routing_client
+    headers = {
+        "Cookie": "pubtube_refresh=browser-session",
+        "Origin": "https://frontend.example",
+        "X-CSRF-Protection": "1",
+        "X-Correlation-Id": "auth-correlation",
+        "Content-Type": "application/json",
+    }
+    response = client.post(f"/api/auth/{action}?failure=cookies", headers=headers, content=b'{"email":"test@example.com"}')
+    assert response.status_code == 200
+    assert len(response.headers.get_list("set-cookie")) == 2
+    upstream = observed[-1]
+    assert upstream.url.path == f"/api/auth/{action}"
+    assert upstream.content == b'{"email":"test@example.com"}'
+    for name in ("Cookie", "Origin", "X-CSRF-Protection", "X-Correlation-Id"):
+        assert upstream.headers[name] == headers[name]
+
+
+def test_me_requires_jwt_and_forwards_authorization(routing_client):
+    client, observed = routing_client
+    assert client.get("/api/auth/me").status_code == 401
+    authorization = f"Bearer {create_token()}"
+    response = client.get("/api/auth/me", headers={"Authorization": authorization})
+    assert response.status_code == 200
+    assert observed[-1].headers["Authorization"] == authorization
+
+
 @pytest.fixture
 def routing_client(
     monkeypatch: pytest.MonkeyPatch,
@@ -60,6 +89,17 @@ def routing_client(
                 503,
                 content=b'{"detail":"module unavailable"}',
                 headers={"X-Upstream-Error": "true"},
+                request=request,
+            )
+        if request.url.path == "/api/auth/token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "module3-issued-jwt",
+                    "token_type": "Bearer",
+                    "expires_in": 1800,
+                },
+                headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
                 request=request,
             )
         if request.url.params.get("failure") == "cookies":
@@ -124,17 +164,17 @@ def routing_client(
         (
             "POST",
             "/api/publish/schedule",
-            "http://module3.test/publish/schedule",
+            "http://module3.test/api/publish/schedule",
         ),
         (
             "POST",
             "/api/publish/publication-123/now",
-            "http://module3.test/publish/publication-123/now",
+            "http://module3.test/api/publish/publication-123/now",
         ),
         (
             "GET",
             "/api/publish/publication-123/status",
-            "http://module3.test/publish/publication-123/status",
+            "http://module3.test/api/publish/publication-123/status",
         ),
     ],
 )
@@ -342,6 +382,27 @@ def test_module_route_requires_jwt_before_calling_upstream(
 
     assert response.status_code == 401
     assert observed == []
+
+
+def test_module3_token_endpoint_is_public_and_forwards_client_credentials(
+    routing_client: tuple[TestClient, list[httpx.Request]],
+) -> None:
+    client, observed = routing_client
+
+    response = client.post(
+        "/api/auth/token",
+        data={"grant_type": "client_credentials"},
+        auth=("service-client", "private-client-secret"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"] == "module3-issued-jwt"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Pragma"] == "no-cache"
+    assert len(observed) == 1
+    assert str(observed[0].url) == "http://module3.test/api/auth/token"
+    assert observed[0].headers["Authorization"].startswith("Basic ")
+    assert observed[0].content == b"grant_type=client_credentials"
 
 
 def test_health_route_remains_a_local_module4_route(

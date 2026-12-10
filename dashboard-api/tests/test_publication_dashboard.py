@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.services.publication_dashboard import (
+from dashboard_app.services.publication_dashboard import (
     PublicationDashboardService,
     PublicationRecord,
     UnsupportedPublicationState,
@@ -234,6 +234,6 @@ def test_source_error_is_propagated() -> None:
 
 
 def test_aggregation_module_has_no_fastapi_dependency() -> None:
-    import app.services.publication_dashboard as dashboard
+    import dashboard_app.services.publication_dashboard as dashboard
 
     assert "fastapi" not in dashboard.__dict__

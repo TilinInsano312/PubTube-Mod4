@@ -1,4 +1,4 @@
-"""Domain aggregation for publication dashboard data."""
+"""Domain aggregation owned by the independent dashboard service."""
 
 from dataclasses import dataclass
 from datetime import datetime
