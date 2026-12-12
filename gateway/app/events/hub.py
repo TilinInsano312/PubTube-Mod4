@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .contracts import EventEnvelope
+from .notifications import NotificationSubscriber
 
 
 EventInput = EventEnvelope | Mapping[str, Any]
@@ -77,13 +78,20 @@ class EventSubscription:
 class EventHub:
     """Validate, deduplicate and fan out events to timeline subscribers."""
 
-    def __init__(self, *, replay_size: int = 256, queue_size: int = 128) -> None:
+    def __init__(
+        self,
+        *,
+        replay_size: int = 256,
+        queue_size: int = 128,
+        notification_subscriber: NotificationSubscriber | None = None,
+    ) -> None:
         if replay_size < 1:
             raise ValueError("replay_size must be positive")
         if queue_size < 1:
             raise ValueError("queue_size must be positive")
         self._replay_size = replay_size
         self._queue_size = queue_size
+        self._notification_subscriber = notification_subscriber
         self._events: deque[EventEnvelope] = deque()
         self._event_ids: set[str] = set()
         self._subscriptions: set[EventSubscription] = set()
@@ -101,6 +109,8 @@ class EventHub:
         async with self._lock:
             if self._closed:
                 raise RuntimeError("event hub is closed")
+            if self._notification_subscriber is not None:
+                self._notification_subscriber.accept(envelope)
             if envelope.id in self._event_ids:
                 return False
             if len(self._events) >= self._replay_size:

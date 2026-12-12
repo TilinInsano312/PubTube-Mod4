@@ -254,19 +254,13 @@ class RabbitMQEventSource:
                 pass
 
     async def _on_message(self, message: Any) -> None:
-        raw: object = None
-        event_id: str | None = None
         try:
             raw = json.loads(message.body.decode("utf-8"))
-            if isinstance(raw, dict):
-                candidate = raw.get("id")
-                event_id = candidate if isinstance(candidate, str) else None
             envelope = EventEnvelope.model_validate(raw)
         except (UnicodeDecodeError, json.JSONDecodeError, ValidationError, TypeError) as exc:
             self._logger.warning(
                 "rejected invalid event envelope from rabbitmq",
                 extra={
-                    "eventId": event_id,
                     "errorCode": "EVENT_INVALID",
                     "errorReason": type(exc).__name__,
                     "transport": "rabbitmq",
@@ -275,13 +269,26 @@ class RabbitMQEventSource:
             await message.reject(requeue=False)
             return
 
+        try:
+            await self._hub.publish(envelope)
+            await message.ack()
+        except Exception as exc:
+            self._logger.error(
+                "event delivery failed; rabbitmq message will be retried",
+                extra={
+                    "errorCode": "EVENT_DELIVERY_ERROR",
+                    "errorReason": type(exc).__name__,
+                    "transport": "rabbitmq",
+                },
+            )
+            await message.reject(requeue=True)
+            return
+
         context_tokens = set_log_context(
             envelope.correlation_id,
             envelope.causation_id,
         )
         try:
-            await self._hub.publish(envelope)
-            await message.ack()
             self._logger.info(
                 "event accepted from rabbitmq",
                 extra={
@@ -290,17 +297,5 @@ class RabbitMQEventSource:
                     "transport": "rabbitmq",
                 },
             )
-        except Exception as exc:
-            self._logger.error(
-                "event delivery failed; rabbitmq message will be retried",
-                extra={
-                    "eventId": envelope.id,
-                    "eventType": envelope.type,
-                    "errorCode": "EVENT_DELIVERY_ERROR",
-                    "errorReason": type(exc).__name__,
-                    "transport": "rabbitmq",
-                },
-            )
-            await message.reject(requeue=True)
         finally:
             reset_log_context(context_tokens)

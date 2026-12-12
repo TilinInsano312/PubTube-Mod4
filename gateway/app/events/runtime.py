@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..core.config import Settings
 from .hub import EventHub
+from .notifications import NotificationSubscriber
 from .source import EventSource, MockEventSource, RabbitMQEventSource
 
 
@@ -15,6 +16,7 @@ class EventRuntime:
 
     hub: EventHub
     source: EventSource
+    notifications: NotificationSubscriber | None = None
 
     async def start(self) -> None:
         await self.source.start()
@@ -31,9 +33,11 @@ class EventRuntime:
 def build_event_runtime(settings: Settings) -> EventRuntime:
     """Build the configured source without coupling it to the HTTP route."""
 
+    notifications = NotificationSubscriber()
     hub = EventHub(
         replay_size=settings.events_replay_size,
         queue_size=settings.events_subscription_queue_size,
+        notification_subscriber=notifications,
     )
     if settings.events_source == "rabbitmq":
         source: EventSource = RabbitMQEventSource(
@@ -50,4 +54,4 @@ def build_event_runtime(settings: Settings) -> EventRuntime:
             hub,
             interval_seconds=settings.events_mock_interval_seconds,
         )
-    return EventRuntime(hub=hub, source=source)
+    return EventRuntime(hub=hub, source=source, notifications=notifications)

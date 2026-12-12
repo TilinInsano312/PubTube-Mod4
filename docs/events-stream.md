@@ -61,7 +61,7 @@ EVENTS_SOURCE=rabbitmq
 RABBITMQ_URL=<secreto inyectado en el entorno>
 RABBITMQ_EXCHANGE=pubtube.events
 RABBITMQ_QUEUE=pubtube.gateway.module4
-RABBITMQ_ROUTING_KEYS=video.uploaded,metadata.updated,publish.*
+RABBITMQ_ROUTING_KEYS=video.uploaded,metadata.updated,publish.*,notify.*
 ```
 
 La fuente RabbitMQ usa un exchange `topic`, valida el envelope antes de
@@ -69,6 +69,26 @@ publicarlo en el hub, confirma mensajes válidos y descarta mensajes inválidos.
 Los errores de conexión se registran sin incluir la URL ni el payload y se
 reintenta la conexión según `RABBITMQ_RECONNECT_SECONDS`. La cola y las
 credenciales son configurables; no se almacenan secretos en el repositorio.
+
+## Notificaciones internas
+
+US-D2.T1 reutiliza la fuente RabbitMQ y el mismo flujo de validación con la
+fuente mock. Los tipos del envelope que coinciden con `notify.*` o `publish.*`
+generan una notificación. El comodín representa un segmento no vacío, como en
+el exchange `topic`. Si se personaliza `RABBITMQ_ROUTING_KEYS`, la configuración
+debe incluir los bindings de ambas familias para recibirlas desde el broker.
+
+El DTO interno `Notification` contiene `eventId` (el `id` del envelope),
+`eventType`, `correlationId`, `timestamp` del evento y `source`.
+`event_runtime.notifications.snapshot()` permite a D2.T2 y D2.T3 consultar
+las notificaciones en orden de aceptación. El suscriptor las conserva en
+memoria y deduplica por `eventId` durante la vida de cada runtime, incluso
+después de que el evento salga del replay SSE. Cada réplica y cada reinicio
+tienen su propio estado. Este corte cubre la generación interna del DTO.
+
+RabbitMQ confirma el mensaje después de procesar el evento. Ante un fallo
+de procesamiento solicita la reentrega y registra el código de error y la
+clase de excepción, omitiendo datos del mensaje y detalles de la excepción.
 
 ## Límites conocidos
 

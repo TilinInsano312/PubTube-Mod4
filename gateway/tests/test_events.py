@@ -1,7 +1,9 @@
 import asyncio
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import jwt
 import pytest
@@ -9,12 +11,13 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from app.api.routes.events import format_sse_event, stream_events
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.events.contracts import EventEnvelope
 from app.events.hub import EventHub
-from app.events.runtime import EventRuntime
+from app.events.runtime import EventRuntime, build_event_runtime
 from app.events.source import MockEventSource, RabbitMQEventSource
 from app.main import app
+from app.observability.logging import get_logger
 
 
 JWT_SECRET = "test-only-events-secret-123456789"
@@ -215,6 +218,68 @@ def test_rabbitmq_source_acknowledges_valid_and_rejects_invalid_envelopes():
     assert valid.rejected == []
     assert invalid.acked is False
     assert invalid.rejected == [False]
+
+
+def test_mock_notifications_are_independent_of_sse_replay():
+    async def scenario():
+        runtime = build_event_runtime(
+            Settings(EVENTS_SOURCE="mock", EVENTS_REPLAY_SIZE=1)
+        )
+        await runtime.start()
+        try:
+            notify = event_payload("notify-1", event_type="notify.team")
+            await asyncio.gather(runtime.source.emit(notify), runtime.source.emit(notify))
+            await runtime.source.emit(event_payload("publish-1", event_type="publish.completed"))
+            await runtime.source.emit(notify)
+            for index, event_type in enumerate(
+                ("video.uploaded", "notification.team", "notify.", "publish.status.completed")
+            ):
+                await runtime.source.emit(event_payload(f"ignored-{index}", event_type=event_type))
+            return runtime.notifications.snapshot()
+        finally:
+            await runtime.stop()
+
+    notifications = run(scenario())
+
+    assert [item.event_id for item in notifications] == ["notify-1", "publish-1"]
+    assert notifications[0].model_dump(by_alias=True, mode="json") == {
+        "eventId": "notify-1",
+        "eventType": "notify.team",
+        "correlationId": "correlation-1",
+        "timestamp": "2026-12-09T12:00:00Z",
+        "source": "module2",
+    }
+
+
+def test_rabbitmq_notification_is_idempotent_after_ack_failure(caplog, monkeypatch):
+    monkeypatch.setattr(get_logger(), "propagate", True)
+    caplog.set_level(logging.ERROR, logger=get_logger().name)
+    config = Settings(EVENTS_SOURCE="rabbitmq", RABBITMQ_URL="amqp://secret@broker/vhost")
+    runtime = build_event_runtime(config)
+    payload = event_payload(
+        "sensitive-id", event_type="publish.failed", correlation_id="sensitive-correlation"
+    )
+    payload["payload"] = {"details": "sensitive-payload"}
+    body = json.dumps(payload).encode()
+    first = AsyncMock(body=body)
+    first.ack.side_effect = RuntimeError("sensitive-exception")
+    redelivery = AsyncMock(body=body)
+
+    async def scenario():
+        await runtime.source._on_message(first)
+        await runtime.source._on_message(redelivery)
+
+    run(scenario())
+
+    assert {"notify.*", "publish.*"} <= set(config.rabbitmq_routing_key_list)
+    first.reject.assert_awaited_once_with(requeue=True)
+    redelivery.ack.assert_awaited_once()
+    redelivery.reject.assert_not_awaited()
+    assert [item.event_id for item in runtime.notifications.snapshot()] == ["sensitive-id"]
+    [record] = caplog.records
+    assert record.errorCode == "EVENT_DELIVERY_ERROR"
+    assert record.exc_info is None
+    assert "sensitive-" not in str(vars(record))
 
 
 def test_sse_serialization_contains_contract_fields():
