@@ -13,3 +13,5 @@ Referencias y entorno en [diagnóstico](00_DIAGNOSTICO_INICIAL_VPS.md). `python3
 - `docker compose ... config --quiet` pasó en los dos Compose con placeholders no sensibles y perfil saga, sin aplicar configuración a DEV.
 - Smoke `E2E_REPORT_DIR=/tmp/pubtube-e2e python3 scripts/e2e/run_e2e.py`: 2/2 verificaciones de solo lectura aprobadas. Los escenarios de escritura y perfil no se realizaron.
 - PR #21: cinco checks de CI aprobados; publicación GHCR omitida al tratarse de un PR no integrado.
+
+- **VERIFICADO LOCALMENTE:** prueba específica de CORS: 1 aprobada, incluyendo preflight permitido, origen denegado y respuesta 401 con CORS. El origen real de frontend no ha sido validado en DEV.
