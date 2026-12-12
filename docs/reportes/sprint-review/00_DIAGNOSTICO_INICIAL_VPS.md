@@ -43,3 +43,7 @@ WUD existe y la configuración versionada prevé vigilancia por etiquetas y trig
 - P1: versión desplegada frente a develop no demostrable con las etiquetas disponibles.
 
 Los hallazgos de código requieren verificación sobre la revisión exacta indicada. Esta fotografía no implica que los datos o la configuración permanezcan constantes después de su captura.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.

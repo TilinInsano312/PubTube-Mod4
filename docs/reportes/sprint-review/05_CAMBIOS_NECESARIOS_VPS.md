@@ -7,3 +7,7 @@ La propuesta versionada añade red Docker interna `messaging-internal` a RabbitM
 Notificaciones requiere cola independiente preexistente con retry/DLQ y un adaptador de destinatario autorizado antes de habilitar consumo. No modificar `q.m4.experience` ni asumir que los bindings de M2 satisfacen esa topología. La proyección de dashboard tiene migración explícita pero permanece inactiva: requiere estrategia de reconciliación y verificación de propietario, además de decidir su integración con la base M4. No hay instrucciones para reinicializar bases.
 
 Antes de cualquier cambio: respaldar de forma segura el Compose efectivo y archivos de configuración afectados, sin publicar secretos; registrar imagen y digest anteriores. Validar en infraestructura aislada, coordinar indisponibilidad si la hubiera y aplicar mediante GitHub Actions → GHCR → WUD solo tras revisión. Comprobar SHA OCI, salud, autenticación y flujo de prueba no destructivo. Rollback: restaurar el Compose respaldado y el digest conocido anterior, sin borrar ni reinicializar volúmenes; comprobar salud y aislamiento. No usar `docker compose down -v`.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.

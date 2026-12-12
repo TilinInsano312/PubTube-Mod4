@@ -23,3 +23,7 @@
 - Revisar, integrar y desplegar mediante el flujo establecido; verificar digest, revisión y WUD.
 
 **BLOQUEADO POR DEPENDENCIA EXTERNA:** identidad confiable y publicación identificable en eventos M3; eventos RabbitMQ de M1; contrato y topología de notificación acordados con M2. La conexión y operación de los componentes propios M4 permanecen también pendientes.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.

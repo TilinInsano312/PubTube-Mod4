@@ -15,3 +15,7 @@ Referencias y entorno en [diagnóstico](00_DIAGNOSTICO_INICIAL_VPS.md). `python3
 - PR #21: cinco checks de CI aprobados; publicación GHCR omitida al tratarse de un PR no integrado.
 
 - **VERIFICADO LOCALMENTE:** prueba específica de CORS: 1 aprobada, incluyendo preflight permitido, origen denegado y respuesta 401 con CORS. El origen real de frontend no ha sido validado en DEV.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.

@@ -13,3 +13,7 @@ La demostración integral está **PENDIENTE**. Ejecutar solamente pasos previame
 9. (1 min) Explicar dependencias M1/M2/M3 y siguientes pasos con `03_DEPENDENCIAS_OTROS_MODULOS.md`.
 
 Contingencia: si falla un servicio, mostrar únicamente los resultados fechados y explicar que el flujo no se demostró. La publicación simulada de M3 debe rotularse expresamente como simulada y habilitarse solo con el mecanismo oficial validado.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.
