@@ -1,0 +1,42 @@
+"""Optional integration tests against an explicitly disposable PostgreSQL database."""
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from notifications_app.repository import NotificationInput, NotificationRepository
+
+
+@pytest.fixture
+def repository():
+    url = os.getenv("M4_TEST_DATABASE_URL", "")
+    if not url:
+        pytest.skip("M4_TEST_DATABASE_URL is not set; no database was modified")
+    if urlparse(url).path != "/m4_isolated_test":
+        pytest.fail("integration tests require the dedicated m4_isolated_test database")
+    migration = Path(__file__).parents[1] / "notifications_app/migrations/001_notifications.sql"
+    sql = migration.read_text().replace("CREATE TABLE notifications", "CREATE TABLE IF NOT EXISTS notifications")
+    sql = sql.replace("CREATE INDEX notifications", "CREATE INDEX IF NOT EXISTS notifications")
+    with psycopg.connect(url) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(sql)
+    return NotificationRepository(url)
+
+
+def test_real_postgres_persistence_idempotency_and_isolation(repository):
+    alice, bob = uuid4(), uuid4()
+    event = NotificationInput(event_id=str(uuid4()), recipient=alice, channel="in-app", subject="Test", body="Test only")
+    assert repository.store(event) is True
+    assert repository.store(event) is False
+    assert len(repository.list_for_recipient(alice)) == 1
+    assert repository.list_for_recipient(bob) == []
+    assert repository.unread_count(alice) == 1
+    notification_id = repository.list_for_recipient(alice)[0].id
+    assert repository.mark_read(bob, notification_id) is False
+    assert repository.unread_count(alice) == 1
+    assert repository.mark_read(alice, notification_id) is True
+    assert repository.unread_count(alice) == 0
+    assert repository.list_for_recipient(alice, unread_only=True) == []

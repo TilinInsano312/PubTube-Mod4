@@ -53,14 +53,39 @@ class NotificationRepository:
                 )
                 return cursor.fetchone() is not None
 
-    def list_for_recipient(self, recipient: UUID, unread_only: bool = False) -> list[Notification]:
+    def list_for_recipient(self, recipient: UUID, unread_only: bool = False,
+                           limit: int = 50, offset: int = 0) -> list[Notification]:
         """Return only the recipient's notifications, newest first."""
         with psycopg.connect(self.database_url, row_factory=dict_row) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """SELECT id, recipient, channel, subject, body, read, created_at
                        FROM notifications WHERE recipient = %s AND (%s = false OR read = false)
-                       ORDER BY created_at DESC, id DESC""",
-                    (recipient, unread_only),
+                       ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s""",
+                    (recipient, unread_only, limit, offset),
                 )
                 return [Notification.model_validate(row) for row in cursor.fetchall()]
+
+    def unread_count(self, recipient: UUID) -> int:
+        """Count unread notifications for the authenticated recipient."""
+        with psycopg.connect(self.database_url) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM notifications WHERE recipient = %s AND read = false", (recipient,))
+                return cursor.fetchone()[0]
+
+    def mark_read(self, recipient: UUID, notification_id: UUID) -> bool:
+        """Mark one owned notification read, without revealing other users' rows."""
+        with psycopg.connect(self.database_url) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE notifications SET read = true WHERE recipient = %s AND id = %s RETURNING id",
+                    (recipient, notification_id),
+                )
+                return cursor.fetchone() is not None
+
+    def mark_all_read(self, recipient: UUID) -> int:
+        """Mark only this recipient's unread rows and return the number changed."""
+        with psycopg.connect(self.database_url) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE notifications SET read = true WHERE recipient = %s AND read = false", (recipient,))
+                return cursor.rowcount

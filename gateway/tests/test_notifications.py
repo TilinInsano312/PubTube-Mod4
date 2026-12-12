@@ -69,6 +69,9 @@ def client(monkeypatch):
 def repository():
     if not DB_URL:
         pytest.skip("TEST_NOTIFICATIONS_DATABASE_URL is not configured")
+    database_name = psycopg.conninfo.conninfo_to_dict(DB_URL).get("dbname", "")
+    if not (database_name.startswith("test_") or database_name.endswith("_test")):
+        pytest.fail("Refusing to truncate a database without a test-specific name")
     migrate(DB_URL)
     with psycopg.connect(DB_URL) as connection:
         connection.execute("TRUNCATE notifications")
@@ -127,3 +130,40 @@ def test_unavailable_database(client, monkeypatch):
     response = client.get("/api/notifications", headers=headers(uuid4()))
     assert response.status_code == 503
     assert response.json() == {"status": "error", "code": "NOTIFICATIONS_UNAVAILABLE", "message": "Notifications are temporarily unavailable"}
+
+
+def test_gateway_notification_mutations_are_recipient_scoped(client, repository):
+    """Exercise Gateway -> service -> disposable PostgreSQL with two users."""
+    alice, bob = uuid4(), uuid4()
+    for recipient, event_id in ((alice, "alice-first"), (alice, "alice-second"),
+                                (alice, "alice-third"), (bob, "bob-only")):
+        assert repository.store(item(recipient, event_id))
+
+    alice_headers, bob_headers = headers(alice), headers(bob)
+    alice_page_1 = client.get("/api/notifications?limit=2&offset=0", headers=alice_headers)
+    alice_page_2 = client.get("/api/notifications?limit=2&offset=2", headers=alice_headers)
+    assert alice_page_1.status_code == alice_page_2.status_code == 200
+    first_page = alice_page_1.json()["data"]["notifications"]
+    second_page = alice_page_2.json()["data"]["notifications"]
+    assert len(first_page) == 2 and len(second_page) == 1
+    assert len({row["id"] for row in first_page + second_page}) == 3
+    assert all(row["recipient"] == str(alice) for row in first_page + second_page)
+    assert client.get("/api/notifications?limit=101", headers=alice_headers).status_code == 422
+    assert client.get("/api/notifications?offset=-1", headers=alice_headers).status_code == 422
+    assert client.get("/api/notifications/unread-count", headers=alice_headers).json()["data"]["count"] == 3
+    assert client.get("/api/notifications/unread-count", headers=bob_headers).json()["data"]["count"] == 1
+
+    alice_id = first_page[0]["id"]
+    bob_row = client.get("/api/notifications", headers=bob_headers).json()["data"]["notifications"][0]
+    assert client.post(f"/api/notifications/{alice_id}/read", headers=bob_headers).status_code == 404
+    assert client.post(f"/api/notifications/{bob_row['id']}/read", headers=alice_headers).status_code == 404
+    assert client.get("/api/notifications/unread-count", headers=alice_headers).json()["data"]["count"] == 3
+    assert client.post(f"/api/notifications/{alice_id}/read", headers=alice_headers).status_code == 200
+    assert client.get("/api/notifications?unreadOnly=true", headers=alice_headers).json()["data"]["notifications"] == [
+        row for row in first_page + second_page if row["id"] != alice_id
+    ]
+    assert client.post("/api/notifications/read-all", headers=bob_headers).json()["data"]["updated"] == 1
+    assert client.get("/api/notifications/unread-count", headers=alice_headers).json()["data"]["count"] == 2
+    assert client.post("/api/notifications/read-all", headers=alice_headers).json()["data"]["updated"] == 2
+    assert client.get("/api/notifications/unread-count", headers=alice_headers).json()["data"]["count"] == 0
+    assert client.get("/api/notifications/unread-count", headers=bob_headers).json()["data"]["count"] == 0

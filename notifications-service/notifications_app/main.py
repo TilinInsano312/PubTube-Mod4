@@ -1,6 +1,7 @@
 """Private notification service. User JWTs are independently verified."""
 
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -10,23 +11,31 @@ from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 
 from .repository import NotificationRepository
+from .consumer import consumer_from_environment
 
-app = FastAPI(title="PubTube Notifications")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    consumer = consumer_from_environment()
+    if consumer:
+        await consumer.start()
+    app.state.consumer = consumer
+    try:
+        yield
+    finally:
+        if consumer:
+            await consumer.close()
+
+
+app = FastAPI(title="PubTube Notifications", lifespan=lifespan)
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"status": "error", "code": code, "message": message})
 
 
-@app.get("/health")
-def health():
-    """Provide a process health check."""
-    return {"status": "ok"}
-
-
-@app.get("/notifications")
-def notifications(authorization: str = Header(default=""), unread_only: bool = Query(False, alias="unreadOnly")):
-    """Verify the original bearer token and query only its subject."""
+def _recipient(authorization: str) -> UUID | JSONResponse:
+    """Obtain identity solely from a verified user JWT, never caller headers."""
     parts = authorization.split()
     secret_file = os.getenv("JWT_SECRET_FILE", "")
     try:
@@ -39,14 +48,75 @@ def notifications(authorization: str = Header(default=""), unread_only: bool = Q
                             options={"require": ["exp", "sub"] + (["iss"] if issuer else []) + (["aud"] if audience else [])})
         if claims.get("kind") != "user":
             return _error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
-        recipient = UUID(claims["sub"])
+        return UUID(claims["sub"])
     except (jwt.PyJWTError, ValueError, TypeError, KeyError, OSError):
         return _error(401, "INVALID_AUTHENTICATION", "Invalid authentication credentials")
+
+
+def _repository() -> NotificationRepository:
+    database_url = os.getenv("NOTIFICATIONS_DATABASE_URL", "")
+    if not database_url:
+        raise psycopg.OperationalError("database not configured")
+    return NotificationRepository(database_url)
+
+
+def _unavailable() -> JSONResponse:
+    return _error(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are temporarily unavailable")
+
+
+@app.get("/health")
+def health():
+    """Provide a process health check."""
+    return {"status": "ok"}
+
+
+@app.get("/notifications")
+def notifications(authorization: str = Header(default=""), unread_only: bool = Query(False, alias="unreadOnly"),
+                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+    """Return a bounded page of the verified user's notifications."""
+    recipient = _recipient(authorization)
+    if isinstance(recipient, JSONResponse):
+        return recipient
     try:
-        database_url = os.getenv("NOTIFICATIONS_DATABASE_URL", "")
-        if not database_url:
-            raise psycopg.OperationalError("database not configured")
-        result = NotificationRepository(database_url).list_for_recipient(recipient, unread_only)
+        result = _repository().list_for_recipient(recipient, unread_only, limit, offset)
     except psycopg.Error:
-        return _error(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are temporarily unavailable")
+        return _unavailable()
     return {"status": "ok", "data": {"notifications": [item.model_dump(mode="json") for item in result]}}
+
+
+@app.get("/notifications/unread-count")
+def unread_count(authorization: str = Header(default="")):
+    recipient = _recipient(authorization)
+    if isinstance(recipient, JSONResponse):
+        return recipient
+    try:
+        count = _repository().unread_count(recipient)
+    except psycopg.Error:
+        return _unavailable()
+    return {"status": "ok", "data": {"count": count}}
+
+
+@app.post("/notifications/read-all")
+def read_all(authorization: str = Header(default="")):
+    recipient = _recipient(authorization)
+    if isinstance(recipient, JSONResponse):
+        return recipient
+    try:
+        count = _repository().mark_all_read(recipient)
+    except psycopg.Error:
+        return _unavailable()
+    return {"status": "ok", "data": {"updated": count}}
+
+
+@app.post("/notifications/{notification_id}/read")
+def read_one(notification_id: UUID, authorization: str = Header(default="")):
+    recipient = _recipient(authorization)
+    if isinstance(recipient, JSONResponse):
+        return recipient
+    try:
+        found = _repository().mark_read(recipient, notification_id)
+    except psycopg.Error:
+        return _unavailable()
+    if not found:
+        return _error(404, "NOTIFICATION_NOT_FOUND", "Notification not found")
+    return {"status": "ok", "data": {"id": str(notification_id), "read": True}}
