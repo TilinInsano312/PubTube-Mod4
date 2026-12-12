@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 
 def test_preflight_is_origin_scoped_and_authentication_remains_enabled():
@@ -20,6 +21,7 @@ with TestClient(app) as client:
     headers["Origin"] = "https://other.example"
     assert client.options("/api/dashboard", headers=headers).status_code == 400
 '''
-    env = dict(os.environ, GATEWAY_CORS_ORIGINS="https://ui.example", OTEL_TRACES_EXPORTER="none")
+    env = dict(os.environ, GATEWAY_CORS_ORIGINS="https://ui.example", OTEL_TRACES_EXPORTER="none",
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]))
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
