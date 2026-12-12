@@ -60,8 +60,30 @@ class AuthError(BaseModel):
     dependencies=[Security(bearer)],
 )
 async def get_notifications(request: Request, unread_only: bool = Query(False, alias="unreadOnly"),
+                            limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
                             upstream: UpstreamService = Depends(get_upstream_service)):
     """Verify user identity and forward the original token to the private service."""
+    return await _forward(request, upstream, "/notifications", {"unreadOnly": str(unread_only).lower(),
+                                                                   "limit": str(limit), "offset": str(offset)})
+
+
+@router.get("/notifications/unread-count", dependencies=[Security(bearer)])
+async def unread_count(request: Request, upstream: UpstreamService = Depends(get_upstream_service)):
+    return await _forward(request, upstream, "/notifications/unread-count", {})
+
+
+@router.post("/notifications/read-all", dependencies=[Security(bearer)])
+async def read_all(request: Request, upstream: UpstreamService = Depends(get_upstream_service)):
+    return await _forward(request, upstream, "/notifications/read-all", {})
+
+
+@router.post("/notifications/{notification_id}/read", dependencies=[Security(bearer)])
+async def read_one(notification_id: UUID, request: Request,
+                   upstream: UpstreamService = Depends(get_upstream_service)):
+    return await _forward(request, upstream, f"/notifications/{notification_id}/read", {})
+
+
+async def _forward(request: Request, upstream: UpstreamService, path: str, params: dict):
     claims = request.state.jwt_claims
     try:
         if claims.get("kind") != "user":
@@ -71,8 +93,8 @@ async def get_notifications(request: Request, unread_only: bool = Query(False, a
         return standard_error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
     try:
         response = await upstream.client_for(UpstreamModule.NOTIFICATIONS).request(
-            "GET", "/notifications", headers={"Authorization": request.headers["authorization"]},
-            params={"unreadOnly": str(unread_only).lower()},
+            request.method, path, headers={"Authorization": request.headers["authorization"]},
+            params=params,
             correlation_id=getattr(request.state, "correlation_id", None), raise_for_status=False,
         )
     except (UpstreamError, ValueError):

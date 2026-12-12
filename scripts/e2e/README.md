@@ -1,0 +1,3 @@
+# Comprobación E2E inicial
+
+Este ejecutable hace únicamente comprobaciones HTTP de lectura. No registra usuarios, publica videos, escribe datos ni cubre los diez escenarios E2E solicitados. Usa `E2E_BASE_URL`, opcionalmente `E2E_USER_TOKEN` (por entorno, nunca en URL) y `E2E_REPORT_DIR`; no registra el token ni el cuerpo de respuestas. Ejemplo: `E2E_BASE_URL=http://127.0.0.1:8000 E2E_REPORT_DIR=/tmp/pubtube-e2e python3 scripts/e2e/run_e2e.py`. Usar solo una identidad de prueba autorizada. La ausencia del token omite perfil y no lo cuenta como aprobado. Los informes JSON y Markdown registran explícitamente escenarios pendientes.

@@ -87,3 +87,16 @@ Los logs estructurados incluyen `eventId`, `correlationId`, `causationId`,
 `eventType`, transporte y código de error cuando corresponda. Prometheus
 expone conexiones activas, eventos enviados, errores del stream y lag de
 entrega con labels de baja cardinalidad.
+
+### Autorización y estado actual
+
+El stream requiere un JWT de usuario (`kind=user`, con el `sub` validado); los
+JWT de servicio no proporcionan permisos de usuario. El historial por
+correlationId tampoco concede acceso por conocer ese identificador. Mientras
+no exista una fuente autorizada para resolver la propiedad de eventos, SSE y
+el historial responden 503 y no entregan eventos. La política de autorización
+de SSE es una interfaz inyectable y rechaza por defecto; ninguna propiedad
+incluida en un mensaje no verificado es suficiente por sí sola. Una futura
+implementación debe validar la procedencia, asignar propiedad fiable y aplicar
+la misma comprobación a entrega en vivo y replay. Los fixtures de pruebas no
+son contratos acordados ni demuestran integración real.

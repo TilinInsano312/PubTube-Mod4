@@ -1,0 +1,21 @@
+# Arquitectura e integración
+
+Estado: **VERIFICADO EN DEV** para contenedores y redes de la fotografía inicial; flujos punteados son **PENDIENTE**.
+
+```mermaid
+flowchart LR
+ UI[Frontend] --> G[Gateway M4]
+ G --> M1[M1 Contenido]
+ G --> M2[M2 Eventos]
+ G --> M3[M3 Auth y publicación]
+ G --> N[M4 Notificaciones]
+ G -. fuente ausente en DEV .-> D[M4 Dashboard]
+ M2 --> R[(RabbitMQ privado)]
+ R --> E[M2 Event Store]
+ R -. conexión y propiedad pendientes .-> G
+ R -. consumidor y contrato pendientes .-> N
+ D -. proyección inactiva .-> P[(PostgreSQL M4)]
+ N --> P
+```
+
+La autenticación pasa por Gateway hacia M3; cookies y Bearer requieren validación real conjunta. El flujo propuesto de publicación es M1 → M3 → RabbitMQ → M2/M4; no está comprobado de extremo a extremo. `pubtube.events` es topic; `q.m2.event_store` tenía un consumidor y `q.m4.experience` ninguno en la fotografía. El SSE usa un hub de memoria y permanece bloqueado hasta tener autorización confiable por propietario. La proyección PostgreSQL y la cola independiente de notificaciones son propuestas no activadas. Ver ADR-0011 y diagnóstico para detalle.

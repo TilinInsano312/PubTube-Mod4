@@ -1,8 +1,9 @@
-"""Public forwarding route for the independently deployed dashboard API."""
+"""Authenticated forwarding route for the independently deployed dashboard API."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response, Security
+from fastapi.security import HTTPBearer
 
 from ..dependencies import get_upstream_service
 from ..errors import standard_error
@@ -11,6 +12,7 @@ from ...services.upstreams import UpstreamModule, UpstreamService
 from .proxy import _response_from_upstream
 
 router = APIRouter(tags=["dashboard"])
+bearer = HTTPBearer(auto_error=False)
 
 # HTTP boundary documentation only. Validation and aggregation belong to dashboard-api.
 ERROR_SCHEMA = {
@@ -29,8 +31,10 @@ COUNT_SCHEMA = {
 @router.get(
     "/dashboard",
     summary="Get aggregated publication states",
-    description="Public endpoint, without JWT. Inclusive from/to filters are validated by dashboard-api.",
+    description="Requires a Bearer JWT. Inclusive from/to filters are validated by dashboard-api.",
+    dependencies=[Security(bearer)],
     responses={
+        401: {"description": "Missing or invalid JWT"},
         200: {"content": {"application/json": {"schema": {
             "type": "object", "required": ["status", "data"],
             "properties": {"status": {"type": "string", "enum": ["ok"]}, "data": COUNT_SCHEMA},

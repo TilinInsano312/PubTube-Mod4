@@ -24,6 +24,7 @@ class Settings(BaseSettings):
         validation_alias="GATEWAY_APP_VERSION",
     )
     gateway_port: int = Field(default=8000, validation_alias="GATEWAY_PORT")
+    cors_origins: str = Field(default="", validation_alias="GATEWAY_CORS_ORIGINS")
 
     dashboard_url: str = Field(
         default="http://localhost:8004",
@@ -85,7 +86,7 @@ class Settings(BaseSettings):
         validation_alias="RABBITMQ_QUEUE",
     )
     rabbitmq_routing_keys: str = Field(
-        default="video.uploaded,metadata.updated,publish.*",
+        default="m1.video.uploaded,m1.metadata.updated,m3.publish.scheduled,m3.publish.completed,m3.publish.failed",
         validation_alias="RABBITMQ_ROUTING_KEYS",
     )
     rabbitmq_prefetch_count: int = Field(

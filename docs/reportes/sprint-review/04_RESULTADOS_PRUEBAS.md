@@ -1,0 +1,17 @@
+# Resultados de pruebas — revisión parcial
+
+- **VERIFICADO LOCALMENTE**: imagen existente `python:3.12-slim`, contenedor efímero limitado a 1 CPU y 1 GiB, checkout montado solo lectura. `pip install -r gateway/requirements-dev.txt -r dashboard-api/requirements-dev.txt -r notifications-service/requirements-dev.txt`; `PYTHONDONTWRITEBYTECODE=1 pytest -q -p no:cacheprovider`. Resultado: 207 aprobadas, 1 omitida, 1 advertencia; las pruebas de proxy usan dobles y no prueban integración con M1 real. La prueba omitida no cuenta como aprobada.
+- **VERIFICADO EN DEV**: GET `/api/health` HTTP 200; GET `/api/dashboard` sin autenticación HTTP 401. Se ejecutaron solicitudes de solo lectura en localhost; no se usaron credenciales ni datos personales.
+- **PENDIENTE**: dashboard autenticado, PostgreSQL y RabbitMQ desechables, reconexión, autorización entre usuarios y todos los escenarios E2E reales. No se han medido cobertura, CI ni imagen GHCR de esta rama.
+
+Referencias y entorno en [diagnóstico](00_DIAGNOSTICO_INICIAL_VPS.md). `python3 -m pytest` en el host no pudo ejecutarse porque pytest no está instalado; no se modificó el Python del sistema.
+
+## Segunda iteración
+
+- **VERIFICADO EN INTEGRACIÓN:** suite en contenedor Python 3.12 limitado, contra PostgreSQL 16 y RabbitMQ 4 exclusivamente desechables, aislados del entorno DEV y con almacenamiento temporal. Resultado: **216 aprobadas, ninguna omitida, una advertencia**. Se usaron fixtures de eventos y políticas, por lo que no valida integración con M1/M2/M3. Incluye notificaciones, proyección y consumidor de Gateway. La ejecución final incluye además el consumidor opcional de notificaciones con RabbitMQ y PostgreSQL reales desechables: persistencia, duplicado y envío a DLQ de mensaje inválido. La reconexión tras reiniciar el broker sigue pendiente.
+- `ruff check --no-cache --select E4,E7,E9,F` sobre servicios y pruebas: aprobado. La primera ejecución sin `--no-cache` falló porque el checkout se montó solo lectura; no fue un fallo de código.
+- `docker compose ... config --quiet` pasó en los dos Compose con placeholders no sensibles y perfil saga, sin aplicar configuración a DEV.
+- Smoke `E2E_REPORT_DIR=/tmp/pubtube-e2e python3 scripts/e2e/run_e2e.py`: 2/2 verificaciones de solo lectura aprobadas. Los escenarios de escritura y perfil no se realizaron.
+- PR #21: cinco checks de CI aprobados; publicación GHCR omitida al tratarse de un PR no integrado.
+
+- **VERIFICADO LOCALMENTE:** prueba específica de CORS: 1 aprobada, incluyendo preflight permitido, origen denegado y respuesta 401 con CORS. El origen real de frontend no ha sido validado en DEV.

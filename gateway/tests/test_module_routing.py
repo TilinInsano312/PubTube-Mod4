@@ -143,6 +143,16 @@ def routing_client(
     [
         (
             "POST",
+            "/api/content/content-123/listo",
+            "http://module1.test/api/content/content-123/listo",
+        ),
+        (
+            "POST",
+            "/api/content/content-123/thumbnail",
+            "http://module1.test/api/content/content-123/thumbnail",
+        ),
+        (
+            "POST",
             "/api/content?draft=true",
             "http://module1.test/api/content?draft=true",
         ),
@@ -155,11 +165,6 @@ def routing_client(
             "GET",
             "/api/content/videos/nested?tag=a&tag=b",
             "http://module1.test/api/content/videos/nested?tag=a&tag=b",
-        ),
-        (
-            "GET",
-            "/api/events/correlation-123?limit=10",
-            "http://module2.test/events/correlation-123?limit=10",
         ),
         (
             "POST",
@@ -261,7 +266,7 @@ def test_upstream_status_body_and_headers_are_propagated(
     client, observed = routing_client
 
     response = client.get(
-        "/api/events/correlation-123?failure=status",
+        "/api/events/health?failure=status",
         headers={"Authorization": f"Bearer {create_token()}"},
     )
 
@@ -277,7 +282,7 @@ def test_repeated_upstream_headers_are_preserved(
     client, _ = routing_client
 
     response = client.get(
-        "/api/events/correlation-123?failure=cookies",
+        "/api/events/health?failure=cookies",
         headers={"Authorization": f"Bearer {create_token()}"},
     )
 
@@ -295,7 +300,7 @@ def test_unavailable_upstream_returns_gateway_error(
     client, _ = routing_client
 
     response = client.get(
-        "/api/events/correlation-123?failure=connect",
+        "/api/events/health?failure=connect",
         headers={"Authorization": f"Bearer {create_token()}"},
     )
 
@@ -414,4 +419,16 @@ def test_health_route_remains_a_local_module4_route(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "service": "gateway"}
+    assert observed == []
+
+
+def test_event_history_fails_closed_without_ownership_contract(routing_client):
+    client, observed = routing_client
+    user_token = jwt.encode(
+        {"sub": "user-a", "kind": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
+    response = client.get("/api/events/known-correlation", headers={"Authorization": f"Bearer {user_token}"})
+    assert response.status_code == 503
     assert observed == []
