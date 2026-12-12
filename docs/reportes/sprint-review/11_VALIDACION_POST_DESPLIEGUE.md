@@ -17,6 +17,7 @@ Las migraciones existentes de notificaciones se verificaron antes de recrear: `0
 - `/api/health` 200; dashboard, notificaciones y SSE sin JWT 401; `/openapi.json` 200.
 - Con JWT de prueba firmado localmente, sin imprimirlo ni guardar credenciales: notificaciones para usuario 200, token de servicio 403; dashboard 503 (fuente no disponible), fecha inválida 422; SSE usuario 503 (política de propiedad no disponible), servicio 403.
 - Gateway alcanza dashboard `/api/health` y notificaciones `/health`, ambos 200 por red interna. Los healthchecks comprueban proceso, no readiness de la fuente de dashboard.
+- El dashboard publicado en `eb2648b` aún no expone `/ready` (respuesta 404), porque la proyección conectable está en el PR #24 y todavía no forma parte de `develop`; no se debe interpretar el health 200 como fuente sincronizada.
 - Preflight desde origen no configurado responde 400; falta definir el origen real del frontend y validarlo.
 - M1, M2, M3, RabbitMQ y bases se mantuvieron activos; no se comprobaron flujos de negocio completos.
 
