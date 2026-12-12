@@ -1,8 +1,14 @@
 """Public dashboard endpoint and temporal filter validation."""
 
 from typing import Annotated
+from pathlib import Path
+import asyncio
 
-from fastapi import APIRouter, Depends, Query, Request
+import jwt
+import psycopg
+from fastapi import APIRouter, Depends, Query, Request, Security
+from fastapi.encoders import jsonable_encoder
+from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
 
@@ -10,9 +16,12 @@ from ..dashboard_models import DashboardCounts, DashboardError, DashboardQuery, 
 from ..errors import dashboard_error
 from ...services.dashboard import DashboardAggregator, PublicationDashboardAdapter
 from ...services.publication_dashboard import PublicationDashboardService
+from ...core.config import settings
+from ...projection import ProjectionNotReady
 
 
 router = APIRouter(tags=["dashboard"])
+bearer = HTTPBearer(auto_error=False)
 
 
 def get_dashboard_aggregator(request: Request) -> DashboardAggregator | None:
@@ -31,9 +40,12 @@ def get_dashboard_aggregator(request: Request) -> DashboardAggregator | None:
     description=(
         "Returns scheduled, published and failed counts. Filters are optional and "
         "inclusive. Use YYYY-MM-DD (whole UTC days) or ISO timestamps with a timezone. "
-        "This endpoint does not require JWT authentication."
+        "The PostgreSQL projection requires an authenticated user JWT."
     ),
+    dependencies=[Security(bearer)],
     responses={
+        401: {"model": DashboardError, "description": "Missing or invalid JWT"},
+        403: {"model": DashboardError, "description": "User token required"},
         422: {"model": DashboardError, "description": "Invalid date or reversed range"},
         500: {"model": DashboardError, "description": "Aggregation failed"},
         503: {"model": DashboardError, "description": "Aggregator unavailable"},
@@ -41,6 +53,7 @@ def get_dashboard_aggregator(request: Request) -> DashboardAggregator | None:
     },
 )
 async def get_dashboard(
+    request: Request,
     from_: Annotated[
         str | None,
         Query(alias="from", description="Inclusive start: YYYY-MM-DD or timestamp with timezone"),
@@ -49,6 +62,9 @@ async def get_dashboard(
         str | None,
         Query(description="Inclusive end: YYYY-MM-DD or timestamp with timezone"),
     ] = None,
+    state: Annotated[str | None, Query(pattern="^(scheduled|published|failed)$")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
     aggregator: DashboardAggregator | None = Depends(get_dashboard_aggregator),
 ) -> DashboardResponse | JSONResponse:
     """Validate the temporal range and request aggregated publication counts."""
@@ -61,6 +77,33 @@ async def get_dashboard(
             "INVALID_DATE_RANGE",
             "Use valid ISO dates or timestamps with timezone, with from <= to",
         )
+
+    projection = getattr(request.app.state, "publication_projection", None)
+    if projection is not None:
+        try:
+            secret = Path(settings.jwt_secret_file).read_text(encoding="utf-8").strip() if settings.jwt_secret_file else settings.jwt_secret
+            if not secret:
+                return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Dashboard authentication is not configured")
+            parts = request.headers.get("authorization", "").split()
+            if len(parts) != 2 or parts[0].lower() != "bearer":
+                return dashboard_error(401, "INVALID_AUTHENTICATION", "A valid user token is required")
+            claims = jwt.decode(parts[1], secret, algorithms=[settings.jwt_algorithm],
+                                issuer=settings.jwt_issuer or None, audience=settings.jwt_audience or None,
+                                options={"require": ["exp", "sub"] + (["iss"] if settings.jwt_issuer else []) + (["aud"] if settings.jwt_audience else [])})
+            if claims.get("kind") != "user" or not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
+                return dashboard_error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
+            counts, rows = await asyncio.to_thread(projection.query, claims["sub"], from_at=filters.from_,
+                                                   to_at=filters.to, state=state, limit=limit,
+                                                   offset=offset, require_ready=True)
+            return JSONResponse(content=jsonable_encoder({"status": "ok", "data": {**counts,
+                "items": rows, "limit": limit, "offset": offset, "syncStatus": "ready"}}))
+        except ProjectionNotReady as exc:
+            return JSONResponse(status_code=503, content={"status": "error", "code": "DASHBOARD_NOT_SYNCHRONIZED",
+                                                        "message": "Publication source is not synchronized", "syncStatus": exc.state})
+        except (jwt.PyJWTError, ValueError, OSError):
+            return dashboard_error(401, "INVALID_AUTHENTICATION", "A valid user token is required")
+        except psycopg.Error:
+            return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Publication source is unavailable")
 
     if aggregator is None:
         return dashboard_error(

@@ -137,13 +137,13 @@ def test_invalid_aggregates_are_not_exposed(dashboard, counts):
     assert response.json()["code"] == "DASHBOARD_ERROR"
 
 
-def test_dashboard_is_public_and_documented_in_real_app():
+def test_dashboard_parameters_and_auth_are_documented_in_real_app():
     schema = app.openapi()
     operation = schema["paths"]["/api/dashboard"]["get"]
-    assert {p["name"] for p in operation["parameters"]} == {"from", "to"}
+    assert {p["name"] for p in operation["parameters"]} == {"from", "to", "state", "limit", "offset"}
     assert all(not p["required"] for p in operation["parameters"])
-    assert not operation.get("security")
-    assert "401" not in operation["responses"]
+    assert operation.get("security")
+    assert {"401", "403"} <= operation["responses"].keys()
     assert {"200", "422", "500", "503", "504"} <= operation["responses"].keys()
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/DashboardResponse")
     assert operation["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].endswith("/DashboardError")
