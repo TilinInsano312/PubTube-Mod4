@@ -5,3 +5,11 @@
 - **PENDIENTE**: dashboard autenticado, PostgreSQL y RabbitMQ desechables, reconexión, autorización entre usuarios y todos los escenarios E2E reales. No se han medido cobertura, CI ni imagen GHCR de esta rama.
 
 Referencias y entorno en [diagnóstico](00_DIAGNOSTICO_INICIAL_VPS.md). `python3 -m pytest` en el host no pudo ejecutarse porque pytest no está instalado; no se modificó el Python del sistema.
+
+## Segunda iteración
+
+- **VERIFICADO EN INTEGRACIÓN:** suite en contenedor Python 3.12 limitado, contra PostgreSQL 16 y RabbitMQ 4 exclusivamente desechables, aislados del entorno DEV y con almacenamiento temporal. Resultado: **216 aprobadas, ninguna omitida, una advertencia**. Se usaron fixtures de eventos y políticas, por lo que no valida integración con M1/M2/M3. Incluye notificaciones, proyección y consumidor de Gateway. La ejecución final incluye además el consumidor opcional de notificaciones con RabbitMQ y PostgreSQL reales desechables: persistencia, duplicado y envío a DLQ de mensaje inválido. La reconexión tras reiniciar el broker sigue pendiente.
+- `ruff check --no-cache --select E4,E7,E9,F` sobre servicios y pruebas: aprobado. La primera ejecución sin `--no-cache` falló porque el checkout se montó solo lectura; no fue un fallo de código.
+- `docker compose ... config --quiet` pasó en los dos Compose con placeholders no sensibles y perfil saga, sin aplicar configuración a DEV.
+- Smoke `E2E_REPORT_DIR=/tmp/pubtube-e2e python3 scripts/e2e/run_e2e.py`: 2/2 verificaciones de solo lectura aprobadas. Los escenarios de escritura y perfil no se realizaron.
+- PR #21: cinco checks de CI aprobados; publicación GHCR omitida al tratarse de un PR no integrado.
