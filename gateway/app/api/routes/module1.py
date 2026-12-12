@@ -100,6 +100,30 @@ async def update_content_metadata(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
+@router.post("/content/{content_id}/listo")
+async def mark_content_ready(
+    content_id: str,
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Forward the ready transition supported by Module 1."""
+
+    path = f"/api/content/{quote_path_segment(content_id)}/listo"
+    return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
+
+
+@router.post("/content/{content_id}/thumbnail")
+async def upload_content_thumbnail(
+    content_id: str,
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Stream the thumbnail multipart request to Module 1."""
+
+    path = f"/api/content/{quote_path_segment(content_id)}/thumbnail"
+    return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
+
+
 @router.get("/content")
 async def list_content(
     request: Request,

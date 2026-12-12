@@ -143,6 +143,16 @@ def routing_client(
     [
         (
             "POST",
+            "/api/content/content-123/listo",
+            "http://module1.test/api/content/content-123/listo",
+        ),
+        (
+            "POST",
+            "/api/content/content-123/thumbnail",
+            "http://module1.test/api/content/content-123/thumbnail",
+        ),
+        (
+            "POST",
             "/api/content?draft=true",
             "http://module1.test/api/content?draft=true",
         ),
