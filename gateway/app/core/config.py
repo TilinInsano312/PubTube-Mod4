@@ -85,7 +85,7 @@ class Settings(BaseSettings):
         validation_alias="RABBITMQ_QUEUE",
     )
     rabbitmq_routing_keys: str = Field(
-        default="video.uploaded,metadata.updated,publish.*",
+        default="m1.video.uploaded,m1.metadata.updated,m3.publish.scheduled,m3.publish.completed,m3.publish.failed",
         validation_alias="RABBITMQ_ROUTING_KEYS",
     )
     rabbitmq_prefetch_count: int = Field(
