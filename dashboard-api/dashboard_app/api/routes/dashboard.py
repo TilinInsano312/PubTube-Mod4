@@ -12,7 +12,7 @@ from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
 
-from ..dashboard_models import DashboardCounts, DashboardError, DashboardQuery, DashboardResponse
+from ..dashboard_models import DashboardError, DashboardQuery, DashboardResponse
 from ..errors import dashboard_error
 from ...services.dashboard import DashboardAggregator, PublicationDashboardAdapter
 from ...services.publication_dashboard import PublicationDashboardService
@@ -100,24 +100,13 @@ async def get_dashboard(
         except ProjectionNotReady as exc:
             return JSONResponse(status_code=503, content={"status": "error", "code": "DASHBOARD_NOT_SYNCHRONIZED",
                                                         "message": "Publication source is not synchronized", "syncStatus": exc.state})
-        except (jwt.PyJWTError, ValueError, OSError):
+        except OSError:
+            return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Dashboard authentication is unavailable")
+        except (jwt.PyJWTError, ValueError):
             return dashboard_error(401, "INVALID_AUTHENTICATION", "A valid user token is required")
         except psycopg.Error:
             return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Publication source is unavailable")
 
-    if aggregator is None:
-        return dashboard_error(
-            503, "DASHBOARD_UNAVAILABLE", "Dashboard aggregation is not available"
-        )
-
-    try:
-        counts = await aggregator.aggregate(from_=filters.from_, to=filters.to)
-        return DashboardResponse(data=DashboardCounts.model_validate(counts))
-    except TimeoutError:
-        return dashboard_error(
-            504, "DASHBOARD_TIMEOUT", "Dashboard aggregation timed out"
-        )
-    except Exception:
-        return dashboard_error(
-            500, "DASHBOARD_ERROR", "Dashboard aggregation failed"
-        )
+    # Legacy aggregators have no owner parameter and cannot authorize data.
+    # Never call one even when supplied through application state or dependency injection.
+    return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Dashboard aggregation is not available")

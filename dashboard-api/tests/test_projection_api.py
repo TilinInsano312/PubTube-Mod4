@@ -55,3 +55,18 @@ def test_scoped_api_and_synchronization(configured_app):
     repo.set_synchronization_state(alice, "pending")
     assert client.get("/api/dashboard", headers=authorization(alice)).json()["syncStatus"] == "pending"
     assert client.get("/api/dashboard?from=invalid", headers=authorization(alice)).status_code == 422
+
+
+def test_legacy_injected_aggregator_never_exposes_unscoped_data(monkeypatch):
+    from unittest.mock import AsyncMock
+    from dashboard_app.api.routes.dashboard import get_dashboard_aggregator
+
+    monkeypatch.setattr(settings, "database_url", "")
+    app = create_app()
+    legacy = AsyncMock()
+    legacy.aggregate.return_value = {"scheduled": 99, "published": 99, "failed": 99}
+    app.state.dashboard_aggregator = legacy
+    app.dependency_overrides[get_dashboard_aggregator] = lambda: legacy
+    with TestClient(app) as client:
+        assert client.get("/api/dashboard").status_code == 503
+    legacy.aggregate.assert_not_called()
