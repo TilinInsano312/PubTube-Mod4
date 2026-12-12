@@ -1,9 +1,10 @@
 """Exercise Gateway forwarding through the real dashboard API and domain service."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +20,7 @@ from dashboard_app.services.publication_dashboard import PublicationDashboardSer
 def stack(monkeypatch):
     monkeypatch.setattr(settings, "public_test_routes", False)
     monkeypatch.setattr(settings, "dashboard_url", "http://dashboard.test")
+    monkeypatch.setattr(settings, "jwt_secret", "integration-dashboard-test-secret-123456")
     calls = []
 
     class Source:
@@ -33,13 +35,16 @@ def stack(monkeypatch):
     gateway.dependency_overrides[get_upstream_service] = lambda: service
     try:
         with TestClient(gateway) as client:
+            token = jwt.encode({"sub": "viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                               settings.jwt_secret, algorithm="HS256")
+            client.headers["Authorization"] = "Bearer " + token
             yield client, calls, dashboard
     finally:
         gateway.dependency_overrides.pop(get_upstream_service, None)
         asyncio.run(upstream_client.aclose())
 
 
-def test_public_request_reaches_real_aggregation(stack):
+def test_authenticated_request_reaches_real_aggregation(stack):
     client, calls, dashboard = stack
     response = client.get("/api/dashboard", headers={"X-Correlation-Id": "stack-smoke"})
     assert response.status_code == 200

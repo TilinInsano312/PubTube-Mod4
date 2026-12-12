@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from starlette.responses import StreamingResponse
 
 from ...core.config import settings
+from ...events.access import require_user_subject
 from ...events.contracts import EventEnvelope
 from ...events.runtime import EventRuntime
 from ...observability.logging import get_logger
@@ -41,8 +42,10 @@ async def stream_events(
 ) -> StreamingResponse:
     """Open an authenticated, replayable SSE stream for timeline events."""
 
+    user_id = require_user_subject(request)
     try:
         subscription = await runtime.hub.subscribe(
+            user_id=user_id,
             last_event_id=last_event_id,
             correlation_id=correlation_id,
         )

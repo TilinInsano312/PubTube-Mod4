@@ -14,8 +14,6 @@ PUBLIC_PATHS = frozenset(
     {
         "/api/health",
         "/api/health/",
-        "/api/dashboard",
-        "/api/dashboard/",
         "/docs",
         "/docs/oauth2-redirect",
         "/redoc",

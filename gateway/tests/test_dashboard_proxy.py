@@ -1,4 +1,4 @@
-"""Verify the public dashboard boundary without importing its implementation."""
+"""Verify the authenticated dashboard boundary without importing its implementation."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -48,6 +48,9 @@ def dashboard_proxy(monkeypatch):
     test_app.dependency_overrides[get_upstream_service] = lambda: upstream_service
     try:
         with TestClient(test_app) as client:
+            token = jwt.encode({"sub": "viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                               settings.jwt_secret, algorithm="HS256")
+            client.headers["Authorization"] = "Bearer " + token
             yield client, observed
     finally:
         asyncio.run(upstream_client.aclose())
@@ -55,17 +58,17 @@ def dashboard_proxy(monkeypatch):
 
 @pytest.mark.parametrize("authorization", [None, "Basic invalid", "Bearer invalid", "expired"])
 @pytest.mark.parametrize("path", ["/api/dashboard", "/api/dashboard/"])
-def test_dashboard_is_public_even_with_invalid_credentials(dashboard_proxy, authorization, path):
+def test_dashboard_rejects_missing_or_invalid_credentials(dashboard_proxy, authorization, path):
     client, observed = dashboard_proxy
     if authorization == "expired":
         authorization = "Bearer " + jwt.encode(
             {"sub": "viewer", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
             settings.jwt_secret, algorithm="HS256",
         )
-    response = client.get(path, headers={"Authorization": authorization} if authorization else {})
-    assert response.status_code == 200
-    assert "WWW-Authenticate" not in response.headers
-    assert len(observed) == 1
+    response = client.get(path, headers={"Authorization": authorization or ""})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert observed == []
 
 
 def test_proxy_preserves_filters_and_correlation(dashboard_proxy):
@@ -108,11 +111,11 @@ def test_transport_errors_preserve_dashboard_envelope(dashboard_proxy, failure, 
 @pytest.mark.parametrize("path", ["/api/events", "/api/dashboard/private", "/api/dashboard-other"])
 def test_other_routes_still_require_jwt(dashboard_proxy, path):
     client, observed = dashboard_proxy
-    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization": ""}).status_code == 401
     assert observed == []
 
 
-def test_public_dashboard_keeps_rate_limiting():
+def test_dashboard_keeps_rate_limiting():
     limited_app = FastAPI()
     limited_app.add_middleware(JWTAuthenticationMiddleware)
     limited_app.add_middleware(RateLimitMiddleware, max_requests=1)
@@ -127,9 +130,9 @@ def test_public_dashboard_keeps_rate_limiting():
     assert "X-Correlation-Id" in response.headers
 
 
-def test_gateway_documents_dashboard_without_bearer():
+def test_gateway_documents_dashboard_with_bearer():
     operation = app.openapi()["paths"]["/api/dashboard"]["get"]
-    assert not operation.get("security")
-    assert "401" not in operation["responses"]
+    assert operation.get("security")
+    assert "401" in operation["responses"]
     assert {p["name"] for p in operation["parameters"]} == {"from", "to"}
     assert {"200", "422", "429", "500", "503", "504"} <= operation["responses"].keys()

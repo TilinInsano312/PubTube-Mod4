@@ -34,7 +34,7 @@ def event_payload(
         "correlationId": correlation_id,
         "causationId": "command-1",
         "source": "module2",
-        "payload": {"contentId": "content-1"},
+        "payload": {"contentId": "content-1", "fixtureOwner": "timeline-user"},
     }
 
 
@@ -53,11 +53,24 @@ def create_token() -> str:
     )
 
 
+class FixtureOwnershipPolicy:
+    """Test-only contract fixture, never configured in application startup."""
+
+    available = True
+
+    def allows(self, user_id, event):
+        return event.payload.get("fixtureOwner") == user_id
+
+
+def fixture_hub(**kwargs):
+    return EventHub(policy=FixtureOwnershipPolicy(), **kwargs)
+
+
 def request_for_stream() -> Request:
     async def receive():
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    return Request(
+    request = Request(
         {
             "type": "http",
             "method": "GET",
@@ -72,6 +85,9 @@ def request_for_stream() -> Request:
         },
         receive,
     )
+    request.state.jwt_claims = {"sub": "timeline-user"}
+    request.state.kind = "user"
+    return request
 
 
 def test_event_envelope_validates_contract_and_preserves_unknown_fields():
@@ -104,13 +120,13 @@ def test_event_envelope_rejects_missing_required_fields(field):
 
 def test_event_hub_fans_out_filters_deduplicates_and_replays():
     async def scenario():
-        hub = EventHub(replay_size=4)
+        hub = fixture_hub(replay_size=4)
         first = await hub.publish(event_payload("event-1", correlation_id="a"))
         duplicate = await hub.publish(event_payload("event-1", correlation_id="a"))
         await hub.publish(event_payload("event-2", correlation_id="b"))
 
-        filtered = await hub.subscribe(correlation_id="a")
-        replay = await hub.subscribe(last_event_id="event-1")
+        filtered = await hub.subscribe(user_id="timeline-user", correlation_id="a")
+        replay = await hub.subscribe(user_id="timeline-user", last_event_id="event-1")
         await hub.publish(event_payload("event-3", correlation_id="a"))
 
         filtered_event = await filtered.get()
@@ -129,11 +145,11 @@ def test_event_hub_fans_out_filters_deduplicates_and_replays():
 
 def test_event_hub_replays_available_window_when_last_id_expired():
     async def scenario():
-        hub = EventHub(replay_size=2)
+        hub = fixture_hub(replay_size=2)
         await hub.publish(event_payload("event-1"))
         await hub.publish(event_payload("event-2"))
         await hub.publish(event_payload("event-3"))
-        subscription = await hub.subscribe(last_event_id="event-1")
+        subscription = await hub.subscribe(user_id="timeline-user", last_event_id="event-1")
         first = await subscription.get()
         second = await subscription.get()
         await hub.unsubscribe(subscription)
@@ -147,11 +163,11 @@ def test_event_hub_replays_available_window_when_last_id_expired():
 
 def test_mock_source_emits_compatible_events():
     async def scenario():
-        hub = EventHub()
+        hub = fixture_hub()
         source = MockEventSource(hub)
         await source.start()
         await source.emit(event_payload("mock-event"))
-        subscription = await hub.subscribe(last_event_id="mock-event")
+        subscription = await hub.subscribe(user_id="timeline-user", last_event_id="mock-event")
         await source.emit(event_payload("mock-event-2"))
         event = await subscription.get()
         await source.stop()
@@ -167,7 +183,7 @@ def test_mock_source_emits_compatible_events():
 def test_rabbitmq_source_requires_injected_url():
     with pytest.raises(ValueError, match="RABBITMQ_URL"):
         RabbitMQEventSource(
-            EventHub(),
+            fixture_hub(),
             url="",
             exchange_name="pubtube.events",
             queue_name="pubtube.gateway.module4",
@@ -191,7 +207,7 @@ def test_rabbitmq_source_acknowledges_valid_and_rejects_invalid_envelopes():
             self.rejected.append(requeue)
 
     async def scenario():
-        hub = EventHub()
+        hub = fixture_hub()
         source = RabbitMQEventSource(
             hub,
             url="amqp://injected.example/vhost",
@@ -205,7 +221,7 @@ def test_rabbitmq_source_acknowledges_valid_and_rejects_invalid_envelopes():
         invalid = FakeMessage(b'{"id":"invalid"}')
         await source._on_message(valid)
         await source._on_message(invalid)
-        subscription = await hub.subscribe(last_event_id="rabbit-event")
+        subscription = await hub.subscribe(user_id="timeline-user", last_event_id="rabbit-event")
         await hub.unsubscribe(subscription)
         return valid, invalid
 
@@ -231,7 +247,7 @@ def test_sse_serialization_contains_contract_fields():
 
 def test_sse_route_delivers_new_event_and_cleans_subscription():
     async def scenario():
-        hub = EventHub()
+        hub = fixture_hub()
         runtime = EventRuntime(hub=hub, source=MockEventSource(hub))
         response = await stream_events(
             request_for_stream(),
@@ -256,7 +272,7 @@ def test_sse_route_delivers_new_event_and_cleans_subscription():
 
 def test_sse_route_replays_after_last_event_id_and_filters_correlation():
     async def scenario():
-        hub = EventHub()
+        hub = fixture_hub()
         await hub.publish(event_payload("event-1", correlation_id="target"))
         await hub.publish(event_payload("event-2", correlation_id="other"))
         await hub.publish(event_payload("event-3", correlation_id="target"))
@@ -292,3 +308,61 @@ def test_sse_route_requires_jwt():
         settings.jwt_algorithm = original_algorithm
 
     assert response.status_code == 401
+
+
+def test_user_isolation_live_and_replay_and_missing_owner():
+    async def scenario():
+        hub = fixture_hub()
+        a = await hub.subscribe(user_id="alice")
+        b = await hub.subscribe(user_id="bob")
+        def owned(event_id, owner):
+            payload = event_payload(event_id)
+            payload["payload"] = {"fixtureOwner": owner} if owner else {}
+            return payload
+        await hub.publish(owned("a1", "alice"))
+        await hub.publish(owned("b1", "bob"))
+        await hub.publish(owned("unknown", None))
+        await hub.publish(owned("a2", "alice"))
+        assert (await a.get()).id == "a1"
+        assert (await a.get()).id == "a2"
+        assert (await b.get()).id == "b1"
+        assert a._queue.empty() and b._queue.empty()
+        # A cursor belonging to another user cannot expose or skip that user's data.
+        replay = await hub.subscribe(user_id="alice", last_event_id="b1")
+        assert (await replay.get()).id == "a1"
+        assert (await replay.get()).id == "a2"
+        assert replay._queue.empty()
+        reconnect = await hub.subscribe(user_id="bob", last_event_id="b1")
+        assert reconnect._queue.empty()
+        await hub.publish(owned("a3", "alice"))
+        await hub.publish(owned("b2", "bob"))
+        assert (await reconnect.get()).id == "b2"
+        assert reconnect._queue.empty()
+    run(scenario())
+
+
+def test_stream_denies_service_and_unconfigured_ownership():
+    async def scenario():
+        request = request_for_stream()
+        runtime = EventRuntime(hub=EventHub(), source=MockEventSource(EventHub()))
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as unavailable:
+            await stream_events(request, runtime=runtime, correlation_id=None, last_event_id=None)
+        assert unavailable.value.status_code == 503
+        request.state.kind = "service"
+        with pytest.raises(HTTPException) as forbidden:
+            await stream_events(request, runtime=runtime, correlation_id=None, last_event_id=None)
+        assert forbidden.value.status_code == 403
+    run(scenario())
+
+
+def test_sse_user_and_service_tokens_are_distinguished(monkeypatch):
+    monkeypatch.setattr(settings, "jwt_secret", JWT_SECRET)
+    monkeypatch.setattr(settings, "jwt_algorithm", "HS256")
+    monkeypatch.setattr(settings, "public_test_routes", False)
+    expiration = datetime.now(timezone.utc) + timedelta(minutes=5)
+    user_token = jwt.encode({"sub": "alice", "kind": "user", "exp": expiration}, JWT_SECRET, algorithm="HS256")
+    service_token = jwt.encode({"sub": "alice", "kind": "service", "exp": expiration}, JWT_SECRET, algorithm="HS256")
+    with TestClient(app) as client:
+        assert client.get("/api/events/stream", headers={"Authorization": f"Bearer {user_token}"}).status_code == 503
+        assert client.get("/api/events/stream", headers={"Authorization": f"Bearer {service_token}"}).status_code == 403

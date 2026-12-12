@@ -10,6 +10,7 @@ prometheus_base="http://127.0.0.1:${prometheus_port}"
 jaeger_base="http://127.0.0.1:${jaeger_port}"
 deadline_seconds="${SMOKE_TIMEOUT_SECONDS:-120}"
 poll_seconds="${SMOKE_POLL_SECONDS:-3}"
+export JWT_SECRET="${JWT_SECRET:-ci-dashboard-smoke-secret-at-least-32-bytes}"
 
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -41,14 +42,18 @@ docker compose exec -T dashboard-api python -c \
 printf 'PASS: Dashboard is healthy on its private service port\n'
 
 dashboard_result="$(mktemp)"
+dashboard_unauthorized="$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "${gateway_base}/api/dashboard")"
+[[ "$dashboard_unauthorized" == "401" ]] || fail "Dashboard without JWT must return 401, got $dashboard_unauthorized"
+dashboard_token="$(docker compose exec -T gateway python -c 'import os,time,jwt; print(jwt.encode({"sub":"ci-dashboard", "exp":int(time.time())+300}, os.environ["JWT_SECRET"], algorithm=os.environ.get("JWT_ALGORITHM", "HS256")))')"
 dashboard_status="$(curl --silent --show-error --max-time 10 \
   -H 'X-Correlation-Id: ci-dashboard-smoke' \
+  -H "Authorization: Bearer $dashboard_token" \
   --output "$dashboard_result" --write-out '%{http_code}' \
   "${gateway_base}/api/dashboard?from=invalid")" \
   || fail "Could not request Dashboard through Gateway"
 if [[ "$dashboard_status" != "422" ]]; then
   rm -f "$dashboard_result"
-  fail "Public Dashboard must validate dates without JWT; expected 422, got $dashboard_status"
+  fail "Authenticated Dashboard must validate dates; expected 422, got $dashboard_status"
 fi
 python3 - "$dashboard_result" <<'PY'
 import json
@@ -59,7 +64,7 @@ assert response.get("status") == "error"
 assert response.get("code") == "INVALID_DATE_RANGE"
 PY
 rm -f "$dashboard_result"
-printf 'PASS: Public Dashboard validates dates through Gateway without JWT\n'
+printf 'PASS: Dashboard requires JWT and validates dates through Gateway\n'
 
 curl --silent --show-error --fail --max-time 10 \
   -H 'X-Correlation-Id: ci-trace-smoke' \

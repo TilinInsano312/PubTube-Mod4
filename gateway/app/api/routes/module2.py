@@ -1,11 +1,12 @@
 """Gateway routes owned by PubTube Module 2."""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from ...api.dependencies import get_upstream_service
+from ...events.access import require_user_subject
 from ...services.upstreams import UpstreamModule, UpstreamService
-from .proxy import proxy_request, quote_path_segment
+from .proxy import proxy_request
 
 
 router = APIRouter(tags=["module2"])
@@ -27,7 +28,7 @@ async def get_events(
     request: Request,
     upstream_service: UpstreamService = Depends(get_upstream_service),
 ) -> Response:
-    """Forward a correlation ID event query to Module 2."""
+    """Deny history until an authoritative ownership check is available."""
 
-    path = f"/events/{quote_path_segment(correlation_id)}"
-    return await proxy_request(request, upstream_service, UpstreamModule.MODULE2, path)
+    require_user_subject(request)
+    raise HTTPException(status_code=503, detail="Event history authorization unavailable")

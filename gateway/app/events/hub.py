@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import Mapping
 from typing import Any
 
+from .access import EventAccessPolicy, UnavailableEventAccessPolicy
 from .contracts import EventEnvelope
 
 
@@ -16,7 +17,9 @@ EventInput = EventEnvelope | Mapping[str, Any]
 class EventSubscription:
     """One filtered, bounded queue attached to an :class:`EventHub`."""
 
-    def __init__(self, *, correlation_id: str | None, max_queue_size: int) -> None:
+    def __init__(self, *, user_id: str, policy: EventAccessPolicy, correlation_id: str | None, max_queue_size: int) -> None:
+        self.user_id = user_id
+        self.policy = policy
         self.correlation_id = correlation_id
         self._queue: asyncio.Queue[EventEnvelope | None] = asyncio.Queue(
             maxsize=max_queue_size
@@ -27,7 +30,11 @@ class EventSubscription:
     def matches(self, event: EventEnvelope) -> bool:
         """Return whether this subscription accepts an event."""
 
-        return self.correlation_id is None or event.correlation_id == self.correlation_id
+        return (
+            self.policy.available
+            and self.policy.allows(self.user_id, event)
+            and (self.correlation_id is None or event.correlation_id == self.correlation_id)
+        )
 
     def push(self, event: EventEnvelope) -> None:
         """Queue an event or close a slow subscriber that cannot keep up."""
@@ -77,11 +84,12 @@ class EventSubscription:
 class EventHub:
     """Validate, deduplicate and fan out events to timeline subscribers."""
 
-    def __init__(self, *, replay_size: int = 256, queue_size: int = 128) -> None:
+    def __init__(self, *, replay_size: int = 256, queue_size: int = 128, policy: EventAccessPolicy | None = None) -> None:
         if replay_size < 1:
             raise ValueError("replay_size must be positive")
         if queue_size < 1:
             raise ValueError("queue_size must be positive")
+        self.policy = policy if policy is not None else UnavailableEventAccessPolicy()
         self._replay_size = replay_size
         self._queue_size = queue_size
         self._events: deque[EventEnvelope] = deque()
@@ -116,21 +124,26 @@ class EventHub:
     async def subscribe(
         self,
         *,
+        user_id: str,
         last_event_id: str | None = None,
         correlation_id: str | None = None,
     ) -> EventSubscription:
         """Register a subscriber and enqueue replay after ``Last-Event-ID``."""
 
+        if not user_id or not self.policy.available:
+            raise RuntimeError("event authorization unavailable")
         normalized_last_id = (last_event_id or "").strip() or None
         normalized_correlation = (correlation_id or "").strip() or None
         async with self._lock:
             if self._closed:
                 raise RuntimeError("event hub is closed")
             subscription = EventSubscription(
+                user_id=user_id,
+                policy=self.policy,
                 correlation_id=normalized_correlation,
                 max_queue_size=self._queue_size,
             )
-            replay = self._replay_after(normalized_last_id)
+            replay = self._replay_after(normalized_last_id, subscription)
             self._subscriptions.add(subscription)
             for event in replay:
                 if subscription.matches(event):
@@ -166,10 +179,12 @@ class EventHub:
 
         return tuple(self._events)
 
-    def _replay_after(self, last_event_id: str | None) -> tuple[EventEnvelope, ...]:
+    def _replay_after(
+        self, last_event_id: str | None, subscription: EventSubscription
+    ) -> tuple[EventEnvelope, ...]:
         if last_event_id is None:
             return ()
-        events = tuple(self._events)
+        events = tuple(event for event in self._events if subscription.matches(event))
         for index, event in enumerate(events):
             if event.id == last_event_id:
                 return events[index + 1 :]
