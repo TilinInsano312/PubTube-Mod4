@@ -1,6 +1,7 @@
 """FastAPI entry point for the PubTube API Gateway."""
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .api.router import api_router
 from .api.routes.metrics import router as metrics_router
@@ -41,6 +42,16 @@ app.add_middleware(RateLimitMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(GatewayTracingMiddleware, tracer=tracing_runtime.tracer)
+# The outermost CORS layer handles browser preflight before JWT validation.
+# Explicit origins are required when cookies or Authorization are used.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip() and origin.strip() != "*"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Protection", "X-Correlation-Id", "Traceparent", "Last-Event-ID"],
+    expose_headers=["X-Correlation-Id"],
+)
 app.include_router(api_router)
 app.include_router(metrics_router)
 

@@ -355,6 +355,7 @@ services:
       NOTIFICATIONS_URL: "http://notifications-service:8005"
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       GATEWAY_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
+      GATEWAY_CORS_ORIGINS: "${GATEWAY_CORS_ORIGINS:-}"
       DASHBOARD_URL: "http://dashboard-api:${DASHBOARD_PORT:-8004}"
       MODULE1_URL: "${MODULE1_URL:-http://module1-api:8000}"
       MODULE2_URL: "${MODULE2_URL:-http://module2-api:8002}"

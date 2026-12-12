@@ -24,6 +24,7 @@ class Settings(BaseSettings):
         validation_alias="GATEWAY_APP_VERSION",
     )
     gateway_port: int = Field(default=8000, validation_alias="GATEWAY_PORT")
+    cors_origins: str = Field(default="", validation_alias="GATEWAY_CORS_ORIGINS")
 
     dashboard_url: str = Field(
         default="http://localhost:8004",
