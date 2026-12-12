@@ -35,6 +35,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       TEST_NOTIFICATIONS_DATABASE_URL: postgresql://module4:test_password@localhost:5432/module4_test
+      DASHBOARD_TEST_DATABASE_URL: postgresql://module4:test_password@localhost:5432/module4_test
       PYTHONPATH: ${{ github.workspace }}/${{ matrix.service }}
     defaults:
       run:

@@ -419,6 +419,11 @@ services:
       wud.trigger.include: dockercompose.local
     environment:
       DASHBOARD_PORT: "${DASHBOARD_PORT:-8004}"
+      DASHBOARD_DATABASE_URL: "${DASHBOARD_DATABASE_URL:-}"
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
       DASHBOARD_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       OTEL_SERVICE_NAME: module4-dashboard
       OTEL_TRACES_EXPORTER: "${OTEL_TRACES_EXPORTER:-otlp}"
@@ -427,7 +432,12 @@ services:
       - "${DASHBOARD_PORT:-8004}"
     networks:
       - pubtube-network
+      - module4-internal
+    secrets:
+      - jwt_secret
     depends_on:
+      module4-db:
+        condition: service_healthy
       otel-collector:
         condition: service_started
     healthcheck:

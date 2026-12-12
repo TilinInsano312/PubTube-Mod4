@@ -1,20 +1,31 @@
-from datetime import datetime
+import asyncio
+from datetime import datetime, timedelta, timezone
+import jwt
+from dashboard_app.core.config import settings
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from dashboard_app.api.routes.dashboard import get_dashboard_aggregator
 from dashboard_app.main import app, create_app
 
 
 @pytest.fixture
-def dashboard():
+def dashboard(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", "")
+    monkeypatch.setattr(settings, "jwt_secret", "test-only-secret-at-least-32-characters")
+    monkeypatch.setattr(settings, "jwt_secret_file", "")
     test_app = create_app()
     aggregator = AsyncMock()
     aggregator.aggregate.return_value = {"scheduled": 3, "published": 5, "failed": 1}
-    test_app.dependency_overrides[get_dashboard_aggregator] = lambda: aggregator
+    class ScopedProjection:
+        def query(self, owner, *, from_at, to_at, **kwargs):
+            assert owner == "viewer" and kwargs["require_ready"]
+            return asyncio.run(aggregator.aggregate(from_=from_at, to=to_at)), []
+    test_app.state.publication_projection = ScopedProjection()
     with TestClient(test_app) as client:
+        token = jwt.encode({"sub":"viewer", "kind":"user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, settings.jwt_secret, algorithm="HS256")
+        client.headers["Authorization"] = "Bearer " + token
         yield client, aggregator
 
 
@@ -38,7 +49,7 @@ def test_dashboard_passes_normalized_filters(dashboard, params, start, end):
     client, aggregator = dashboard
     response = client.get("/api/dashboard", params=params, headers={"X-Correlation-Id": "dashboard-test"})
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": {"scheduled": 3, "published": 5, "failed": 1}}
+    assert {k: response.json()["data"][k] for k in ("scheduled", "published", "failed")} == {"scheduled": 3, "published": 5, "failed": 1}
     assert response.headers["X-Correlation-Id"] == "dashboard-test"
     aggregator.aggregate.assert_awaited_once_with(
         from_=datetime.fromisoformat(start) if start else None,
@@ -75,38 +86,33 @@ def test_empty_aggregation_returns_zero_counts(dashboard):
     aggregator.aggregate.return_value = {"scheduled": 0, "published": 0, "failed": 0}
     response = client.get("/api/dashboard")
     assert response.status_code == 200
-    assert response.json()["data"] == {"scheduled": 0, "published": 0, "failed": 0}
+    assert {k: response.json()["data"][k] for k in ("scheduled", "published", "failed")} == {"scheduled": 0, "published": 0, "failed": 0}
 
 
-@pytest.mark.parametrize("authorization", [None, "Basic invalid", "Bearer invalid"])
-def test_dashboard_does_not_require_jwt(dashboard, authorization):
+@pytest.mark.parametrize("authorization", ["", "Basic invalid", "Bearer invalid"])
+def test_dashboard_requires_valid_jwt(dashboard, authorization):
     client, aggregator = dashboard
-    response = client.get(
-        "/api/dashboard",
-        headers={"Authorization": authorization} if authorization else {},
-    )
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert "WWW-Authenticate" not in response.headers
-    assert "X-Correlation-Id" in response.headers
-    aggregator.aggregate.assert_awaited_once_with(from_=None, to=None)
+    response = client.get("/api/dashboard", headers={"Authorization": authorization})
+    assert response.status_code == 401
+    aggregator.aggregate.assert_not_called()
 
 
 def test_missing_aggregator_is_not_a_successful_empty_dashboard(dashboard):
     client, _ = dashboard
     client.app.dependency_overrides.clear()
+    client.app.state.publication_projection = None
     response = client.get("/api/dashboard")
     assert response.status_code == 503
     assert response.json()["code"] == "DASHBOARD_UNAVAILABLE"
     assert response.json()["status"] == "error"
 
 
-def test_registered_aggregator_is_used(dashboard):
+def test_unscoped_aggregator_is_never_used(dashboard):
     client, aggregator = dashboard
-    client.app.dependency_overrides.clear()
+    client.app.state.publication_projection = None
     client.app.state.dashboard_aggregator = aggregator
-    assert client.get("/api/dashboard").status_code == 200
-    aggregator.aggregate.assert_awaited_once_with(from_=None, to=None)
+    assert client.get("/api/dashboard").status_code == 503
+    aggregator.aggregate.assert_not_called()
 
 
 @pytest.mark.parametrize("error, status, code", [

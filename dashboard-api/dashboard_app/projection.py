@@ -175,3 +175,5 @@ class PublicationProjection:
     def ping(self) -> None:
         with psycopg.connect(self.database_url, connect_timeout=3) as connection:
             connection.execute("SELECT 1 FROM m4_dashboard_sync LIMIT 1")
+            connection.execute("SELECT 1 FROM m4_publications LIMIT 1")
+            connection.execute("SELECT 1 FROM m4_publication_events LIMIT 1")

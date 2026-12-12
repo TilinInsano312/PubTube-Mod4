@@ -12,12 +12,12 @@ from fastapi.security import HTTPBearer
 from pydantic import ValidationError
 from starlette.responses import JSONResponse
 
-from ..dashboard_models import DashboardError, DashboardQuery, DashboardResponse
+from ..dashboard_models import DashboardCounts, DashboardError, DashboardQuery, DashboardResponse
 from ..errors import dashboard_error
 from ...services.dashboard import DashboardAggregator, PublicationDashboardAdapter
 from ...services.publication_dashboard import PublicationDashboardService
 from ...core.config import settings
-from ...projection import ProjectionNotReady
+from ...projection import ProjectionNotReady, PublicationProjection
 
 
 router = APIRouter(tags=["dashboard"])
@@ -92,20 +92,30 @@ async def get_dashboard(
                                 options={"require": ["exp", "sub"] + (["iss"] if settings.jwt_issuer else []) + (["aud"] if settings.jwt_audience else [])})
             if claims.get("kind") != "user" or not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
                 return dashboard_error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
+            if isinstance(projection, PublicationProjection) and not getattr(request.app.state, "projection_migrated", False):
+                await asyncio.to_thread(projection.migrate)
+                request.app.state.projection_migrated = True
             counts, rows = await asyncio.to_thread(projection.query, claims["sub"], from_at=filters.from_,
                                                    to_at=filters.to, state=state, limit=limit,
                                                    offset=offset, require_ready=True)
+            counts = DashboardCounts.model_validate(counts).model_dump()
             return JSONResponse(content=jsonable_encoder({"status": "ok", "data": {**counts,
                 "items": rows, "limit": limit, "offset": offset, "syncStatus": "ready"}}))
         except ProjectionNotReady as exc:
             return JSONResponse(status_code=503, content={"status": "error", "code": "DASHBOARD_NOT_SYNCHRONIZED",
                                                         "message": "Publication source is not synchronized", "syncStatus": exc.state})
+        except TimeoutError:
+            return dashboard_error(504, "DASHBOARD_TIMEOUT", "Dashboard aggregation timed out")
         except OSError:
             return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Dashboard authentication is unavailable")
+        except ValidationError:
+            return dashboard_error(500, "DASHBOARD_ERROR", "Dashboard aggregation failed")
         except (jwt.PyJWTError, ValueError):
             return dashboard_error(401, "INVALID_AUTHENTICATION", "A valid user token is required")
         except psycopg.Error:
             return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Publication source is unavailable")
+        except Exception:
+            return dashboard_error(500, "DASHBOARD_ERROR", "Dashboard aggregation failed")
 
     # Legacy aggregators have no owner parameter and cannot authorize data.
     # Never call one even when supplied through application state or dependency injection.

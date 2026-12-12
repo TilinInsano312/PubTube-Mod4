@@ -22,8 +22,10 @@ async def lifespan(app: FastAPI):
     app.state.tracer = provider.get_tracer("pubtube.dashboard")
     if settings.database_url:
         app.state.publication_projection = PublicationProjection(settings.database_url)
+        app.state.projection_migrated = False
         try:
             app.state.publication_projection.migrate()
+            app.state.projection_migrated = True
         except Exception:
             logging.getLogger(__name__).error("Dashboard projection initialization failed")
     try:
@@ -56,6 +58,9 @@ def create_app() -> FastAPI:
         if projection is None:
             return Response(status_code=503)
         try:
+            if not getattr(request.app.state, "projection_migrated", False):
+                await asyncio.to_thread(projection.migrate)
+                request.app.state.projection_migrated = True
             await asyncio.to_thread(projection.ping)
         except Exception:
             return Response(status_code=503)
