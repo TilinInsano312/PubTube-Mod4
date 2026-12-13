@@ -27,14 +27,26 @@ jobs:
         env:
           POSTGRES_USER: module4
           POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: module4_test
+          POSTGRES_DB: m4_isolated_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U module4 -d module4_test"
+          --health-cmd "pg_isready -U module4 -d m4_isolated_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4-management
+        env:
+          RABBITMQ_DEFAULT_USER: m4_test
+          RABBITMQ_DEFAULT_PASS: temporary_test_only
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      TEST_NOTIFICATIONS_DATABASE_URL: postgresql://module4:test_password@localhost:5432/module4_test
+      TEST_NOTIFICATIONS_DATABASE_URL: postgresql://module4:test_password@localhost:5432/m4_isolated_test
+      M4_TEST_DATABASE_URL: postgresql://module4:test_password@localhost:5432/m4_isolated_test
+      M4_TEST_RABBIT_URL: amqp://m4_test:temporary_test_only@localhost:5672/
       PYTHONPATH: ${{ github.workspace }}/${{ matrix.service }}
     defaults:
       run:
