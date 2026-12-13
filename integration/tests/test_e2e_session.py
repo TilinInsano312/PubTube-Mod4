@@ -52,7 +52,8 @@ def test_auth_write_is_opt_in_and_does_not_record_secrets(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     script = Path(__file__).resolve().parents[2] / "scripts/e2e/run_e2e.py"
-    env = dict(os.environ, E2E_BASE_URL=f"http://127.0.0.1:{server.server_port}",
+    fixture_base = f"http://127.0.0.1:{server.server_port}"
+    env = dict(os.environ, E2E_BASE_URL=fixture_base, E2E_TARGET_ENV="dev", E2E_CONFIRM_BASE_URL=fixture_base,
                E2E_REPORT_DIR=str(tmp_path), E2E_MODE="auth-write", E2E_TEST_ACCOUNT_CONFIRMED="yes",
                E2E_TEST_EMAIL="e2e-test@example.invalid", E2E_TEST_PASSWORD="only-test-password")
     env.pop("E2E_REGISTER_TEST_USER", None)
