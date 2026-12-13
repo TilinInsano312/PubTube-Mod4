@@ -19,3 +19,10 @@ Referencias y entorno en [diagnóstico](00_DIAGNOSTICO_INICIAL_VPS.md). `python3
 ## Actualización 2026-12-12: despliegue DEV
 
 El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.
+
+## Actualización 2026-12-13 — PRs de continuación
+
+- **VERIFICADO EN CI**: PR #24 (dashboard): gateway/dashboard, pruebas de servicios y PostgreSQL, Compose y build aprobados. PR #25 (E2E/RabbitMQ): suite gateway/dashboard/notificaciones y build Compose aprobados; sus pruebas de reinicio del broker se ejecutaron en infraestructura desechable según la evidencia de esa rama, no contra DEV. PR #26: CI #49050445729 aprobó Gateway, Dashboard, Notifications, integración y Compose. La matriz de Notifications ya configura PostgreSQL efímera con la base `m4_isolated_test`; incluye migraciones y prueba real de cursor durable, replay tras recrear el repositorio y rechazo de cursor ajeno. La publicación GHCR se omite en workflows de Pull Request.
+- **VERIFICADO LOCALMENTE**: validación sintáctica Python (`py_compile`) de las pruebas de integración nuevas y parsing JSON de OpenAPI; `git diff --check` pasó. No se pudo ejecutar pytest en el Python del host porque no tiene pytest. No se atribuye esa ejecución local como prueba funcional.
+- **VERIFICADO EN DEV, revalidación de solo lectura**: los tres servicios M4 siguen healthy con OCI revision `eb2648b2c7b5dbfaf4a1bf466e07f024dac1cb41`; health/OpenAPI 200, rutas privadas sin JWT 401. M1 aparecía reiniciándose y no fue intervenido.
+- Los cambios de PR #22 y PR #26 no forman parte de `develop` ni del despliegue. Ninguno de los checks de CI valida el flujo de negocio real con M1/M2/M3.
