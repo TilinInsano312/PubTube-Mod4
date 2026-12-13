@@ -1,6 +1,6 @@
 # Dependencias entre equipos — revisión actualizada 2026-12-13
 
-Referencias remotas reconsultadas: M1 `develop` `e2f100373156cbc9ba1c5af878c0c86de0300ce2`, M2 `develop` `7c89b8ef2ea4262e56f84a5b0657a760d15d4b52`, M3 `dev` `07d13c6c9643f4c998987ebde63f57e3b07b5ac7` (M3 aún no tiene `develop`). La actualización de M1 se revisó en un clon de consulta independiente. La rama publicada de M1 incluye outbox transaccional y publicación RabbitMQ; su imagen/servicio activo en DEV no se validó y M1 aparecía reiniciándose en la inspección del 2026-12-13. Las tareas propias de M4 se registran por separado y no se atribuyen a otros equipos.
+Referencias remotas reconsultadas: M1 `develop` `e2f100373156cbc9ba1c5af878c0c86de0300ce2`, M2 `develop` `7c89b8ef2ea4262e56f84a5b0657a760d15d4b52`, M3 `dev` `07d13c6c9643f4c998987ebde63f57e3b07b5ac7` (M3 aún no tiene `develop`). La actualización de M1 se revisó en un clon de consulta independiente. La rama publicada de M1 incluye outbox transaccional y publicación RabbitMQ; su imagen/servicio activo en DEV no se validó: M1 apareció `unhealthy` a las 01:56 UTC y `Restarting (1)` a las 01:58 UTC del 2026-12-13. Las tareas propias de M4 se registran por separado y no se atribuyen a otros equipos.
 
 ## M1-01 — contrato de identidad en eventos (US-D4/US-D2)
 
