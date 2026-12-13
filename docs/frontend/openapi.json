@@ -534,6 +534,57 @@
         }
       }
     },
+    "/api/notifications/stream": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Stream Notifications",
+        "description": "Durable user-scoped notification stream. Disabled unless NOTIFICATIONS_STREAM_ENABLED=true and its PostgreSQL migration is applied. Resume with Last-Event-ID; cursors are restricted to the authenticated recipient.",
+        "operationId": "stream_notifications_api_notifications_stream_get",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Resume after a notification UUID previously delivered to this user."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent notification stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unavailable user-scoped cursor"
+          },
+          "401": {
+            "description": "Invalid or expired user JWT"
+          },
+          "403": {
+            "description": "A service identity cannot access private notifications"
+          },
+          "503": {
+            "description": "Stream disabled or notifications storage unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/content/health": {
       "get": {
         "tags": [
