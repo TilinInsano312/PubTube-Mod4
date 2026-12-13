@@ -21,6 +21,7 @@ services:
       context: ./notifications-service
     restart: unless-stopped
     environment:
+      NOTIFICATIONS_STREAM_ENABLED: "${NOTIFICATIONS_STREAM_ENABLED:-false}"
       NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:-module4}:${M4_POSTGRES_PASSWORD:-local_password}@module4-db:5432/${M4_POSTGRES_DB:-module4}"
       JWT_SECRET: "${JWT_SECRET:-}"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"

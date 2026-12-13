@@ -45,6 +45,10 @@ class NotificationRepository:
         with psycopg.connect(self.database_url) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 7042026))",
+                    (str(notification.recipient),),
+                )
+                cursor.execute(
                     """INSERT INTO notifications (id, event_id, recipient, channel, subject, body)
                        VALUES (%s, %s, %s, %s, %s, %s)
                        ON CONFLICT (event_id, recipient) DO NOTHING RETURNING id""",
@@ -52,6 +56,30 @@ class NotificationRepository:
                      notification.channel, notification.subject, notification.body),
                 )
                 return cursor.fetchone() is not None
+
+    def stream_after(self, recipient: UUID, last_id: UUID | None, limit: int = 100) -> list[Notification]:
+        """Read a durable page after an owner-scoped notification cursor."""
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        with psycopg.connect(self.database_url, row_factory=dict_row) as connection:
+            with connection.cursor() as cursor:
+                sequence = 0
+                if last_id is not None:
+                    cursor.execute(
+                        "SELECT stream_sequence FROM notifications WHERE recipient = %s AND id = %s",
+                        (recipient, last_id),
+                    )
+                    row = cursor.fetchone()
+                    if row is None:
+                        raise ValueError("unknown stream cursor")
+                    sequence = row["stream_sequence"]
+                cursor.execute(
+                    """SELECT id, recipient, channel, subject, body, read, created_at
+                       FROM notifications WHERE recipient = %s AND stream_sequence > %s
+                       ORDER BY stream_sequence LIMIT %s""",
+                    (recipient, sequence, limit),
+                )
+                return [Notification.model_validate(row) for row in cursor.fetchall()]
 
     def list_for_recipient(self, recipient: UUID, unread_only: bool = False,
                            limit: int = 50, offset: int = 0) -> list[Notification]:
