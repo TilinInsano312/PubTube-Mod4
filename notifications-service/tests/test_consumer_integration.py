@@ -18,7 +18,8 @@ def test_real_broker_to_postgres():
     database = os.getenv("M4_TEST_DATABASE_URL", "")
     if not broker or not database:
         pytest.skip("disposable RabbitMQ and PostgreSQL URLs are required")
-    if urlparse(database).path != "/m4_isolated_test":
+    parsed = urlparse(database)
+    if parsed.path != "/m4_isolated_test" or parsed.hostname not in {"localhost", "127.0.0.1"}:
         pytest.fail("integration tests require the dedicated m4_isolated_test database")
     migration = (Path(__file__).parents[1] / "notifications_app/migrations/001_notifications.sql").read_text()
     migration = migration.replace("CREATE TABLE notifications", "CREATE TABLE IF NOT EXISTS notifications")

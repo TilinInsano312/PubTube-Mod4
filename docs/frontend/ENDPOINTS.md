@@ -27,5 +27,6 @@ Referencia de código de la rama de trabajo M4 y contratos M1/M3 revisados; **no
 | POST `/api/notifications/{id}/read`, `/api/notifications/read-all` | Marcar una o todas como leídas | IMPLEMENTADO SIN VERIFICACIÓN: cambio de rama de trabajo; no asumir disponible en DEV |
 | GET `/api/events/stream` | SSE, `correlationId` opcional y `Last-Event-ID` | PENDIENTE: privacidad y contrato de propietario deben verificarse en despliegue; eventos sin propietario verificable no deben distribuirse |
 | GET `/api/events/{correlationId}` | Historial de correlación | PENDIENTE: cambio de rama responde 503 hasta disponer autorización de propiedad; correlación no es autorización |
+| GET `/api/notifications/stream` | SSE durable de notificaciones; `Last-Event-ID` opcional | IMPLEMENTADO SIN VERIFICACIÓN: desactivado por defecto, requiere migración y fuente de destinatario autorizada |
 
 El catálogo es descriptivo: para cada respuesta y validación upstream consultar el contrato del módulo propietario y el OpenAPI generado. Los endpoints listados no son garantía de disponibilidad en DEV. Véase [errores](ERRORES.md) y [matriz UI](MATRIZ_COMPATIBILIDAD_UI.md).
