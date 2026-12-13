@@ -23,18 +23,19 @@ class WriteModeSafetyTests(unittest.TestCase):
     def test_workflow_write_requires_explicit_account_and_content_confirmation(self):
         result, files = self.run_script({"E2E_MODE": "workflow-write"})
         self.assertEqual(result.returncode, 2)
-        self.assertIn("E2E_TEST_ACCOUNT_CONFIRMED=yes", result.stderr)
+        self.assertIn("E2E_TARGET_ENV=dev", result.stderr)
         self.assertEqual(files, [])
 
-    def test_workflow_write_requires_confirmed_mock_mode_and_test_credentials(self):
+    def test_workflow_write_requires_explicit_content_confirmation(self):
         result, files = self.run_script({
             "E2E_MODE": "workflow-write",
+            "E2E_TARGET_ENV": "dev",
+            "E2E_BASE_URL": "http://127.0.0.1:8000",
+            "E2E_CONFIRM_BASE_URL": "http://127.0.0.1:8000",
             "E2E_TEST_ACCOUNT_CONFIRMED": "yes",
-            "E2E_CONTENT_WORKFLOW_CONFIRMED": "yes",
-            "E2E_M3_PUBLISHER_MODE_CONFIRMED": "mock",
         })
         self.assertEqual(result.returncode, 2)
-        self.assertIn("authorized test account", result.stderr)
+        self.assertIn("E2E_CONTENT_WORKFLOW_CONFIRMED=yes", result.stderr)
         self.assertEqual(files, [])
 
 

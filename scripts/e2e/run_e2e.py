@@ -81,6 +81,12 @@ def main():
         print("E2E_MODE must be read-only, auth-write or workflow-write", file=sys.stderr)
         return 2
     write_mode = mode in ("auth-write", "workflow-write")
+    if write_mode and (
+        os.environ.get("E2E_TARGET_ENV") != "dev"
+        or os.environ.get("E2E_CONFIRM_BASE_URL", "").rstrip("/") != base
+    ):
+        print("write modes require E2E_TARGET_ENV=dev and E2E_CONFIRM_BASE_URL matching E2E_BASE_URL", file=sys.stderr)
+        return 2
     if write_mode and os.environ.get("E2E_TEST_ACCOUNT_CONFIRMED") != "yes":
         print("write modes require E2E_TEST_ACCOUNT_CONFIRMED=yes", file=sys.stderr)
         return 2
