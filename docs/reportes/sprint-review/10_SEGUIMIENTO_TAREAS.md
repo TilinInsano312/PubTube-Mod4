@@ -12,8 +12,8 @@
 
 ## En progreso
 
-- Validar cambios finales del consumidor de notificaciones, CI y revisión del PR.
-- Verificar el contrato público generado y coherencia de documentación.
+- Revisión de PRs y coordinación de integración secuencial a `develop`.
+- Incorporar al contrato público y probar en DEV solo después de publicar y desplegar las nuevas imágenes.
 
 ## Pendientes
 
@@ -22,8 +22,9 @@
 - Suite E2E de escritura completa, pruebas de reinicio del broker y prueba funcional autenticada en DEV.
 - Verificar CORS con el origen real de frontend y completar OAuth, trazabilidad, OpenAPI y escenarios de frontend.
 - Revisar, integrar y desplegar mediante el flujo establecido; verificar digest, revisión y WUD.
+- Habilitar el SSE durable únicamente después de integrar, desplegar, comprobar migración/DB y validar CORS y autorización; el feature flag permanece apagado.
 
-**BLOQUEADO POR DEPENDENCIA EXTERNA:** identidad confiable y publicación identificable en eventos M3; eventos RabbitMQ de M1; contrato y topología de notificación acordados con M2. La conexión y operación de los componentes propios M4 permanecen también pendientes.
+**BLOQUEADO POR DEPENDENCIA EXTERNA:** identidad confiable y publicación identificable en eventos M3; eventos RabbitMQ de M1; contrato y topología de notificación acordados con M2. La implementación M4 del dashboard, stream de notificaciones, suite aislada y validación DEV está disponible en PRs con CI aprobada, pero falta revisión/integración y su comprobación en ejecución.
 
 ## Actualización 2026-12-12: despliegue DEV
 
