@@ -315,6 +315,7 @@ services:
     environment:
       NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:?M4_POSTGRES_USER required}:${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}@module4-db:5432/${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"
       NOTIFICATIONS_CONSUMER_ENABLED: "${NOTIFICATIONS_CONSUMER_ENABLED:-false}"
+      NOTIFICATIONS_STREAM_ENABLED: "${NOTIFICATIONS_STREAM_ENABLED:-false}"
       NOTIFICATIONS_RABBITMQ_QUEUE: "${NOTIFICATIONS_RABBITMQ_QUEUE:-}"
       NOTIFICATIONS_RECIPIENT_RESOLVER: "${NOTIFICATIONS_RECIPIENT_RESOLVER:-}"
       NOTIFICATIONS_MAX_ATTEMPTS: "${NOTIFICATIONS_MAX_ATTEMPTS:-3}"
@@ -366,6 +367,9 @@ services:
       JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
       GATEWAY_PUBLIC_TEST_ROUTES: "${GATEWAY_PUBLIC_TEST_ROUTES:-false}"
       EVENTS_SOURCE: "${EVENTS_SOURCE:-mock}"
+      GATEWAY_TIMELINE_DATABASE_URL: "${GATEWAY_TIMELINE_DATABASE_URL:-}"
+      GATEWAY_EVENT_OWNER_CONTRACT_ENABLED: "${GATEWAY_EVENT_OWNER_CONTRACT_ENABLED:-false}"
+      GATEWAY_EVENT_OWNER_TRUSTED_SOURCES: "${GATEWAY_EVENT_OWNER_TRUSTED_SOURCES:-}"
       RABBITMQ_URL: "${RABBITMQ_URL:-}"
       RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-pubtube.events}"
       RABBITMQ_QUEUE: "${RABBITMQ_QUEUE:-pubtube.gateway.module4}"
@@ -419,6 +423,11 @@ services:
       wud.trigger.include: dockercompose.local
     environment:
       DASHBOARD_PORT: "${DASHBOARD_PORT:-8004}"
+      DASHBOARD_DATABASE_URL: "${DASHBOARD_DATABASE_URL:-}"
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
       DASHBOARD_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
       OTEL_SERVICE_NAME: module4-dashboard
       OTEL_TRACES_EXPORTER: "${OTEL_TRACES_EXPORTER:-otlp}"
@@ -427,7 +436,12 @@ services:
       - "${DASHBOARD_PORT:-8004}"
     networks:
       - pubtube-network
+      - module4-internal
+    secrets:
+      - jwt_secret
     depends_on:
+      module4-db:
+        condition: service_healthy
       otel-collector:
         condition: service_started
     healthcheck:

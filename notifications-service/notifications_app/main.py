@@ -1,5 +1,7 @@
 """Private notification service. User JWTs are independently verified."""
 
+import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,8 +9,8 @@ from uuid import UUID
 
 import jwt
 import psycopg
-from fastapi import FastAPI, Header, Query
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Header, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .repository import NotificationRepository
 from .consumer import consumer_from_environment
@@ -94,6 +96,60 @@ def unread_count(authorization: str = Header(default="")):
     except psycopg.Error:
         return _unavailable()
     return {"status": "ok", "data": {"count": count}}
+
+
+@app.get("/notifications/stream")
+async def stream_notifications(
+    request: Request,
+    authorization: str = Header(default=""),
+    last_event_id: str = Header(default="", alias="Last-Event-ID"),
+):
+    """Stream persisted notifications with a durable owner-scoped cursor."""
+    if os.getenv("NOTIFICATIONS_STREAM_ENABLED", "false").lower() != "true":
+        return _unavailable()
+    recipient = _recipient(authorization)
+    if isinstance(recipient, JSONResponse):
+        return recipient
+    try:
+        last_id = UUID(last_event_id) if last_event_id else None
+        repository = _repository()
+        page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
+    except ValueError:
+        return _error(400, "INVALID_EVENT_CURSOR", "Invalid or unavailable event cursor")
+    except psycopg.Error:
+        return _unavailable()
+
+    async def events():
+        nonlocal last_id, page
+        idle_seconds = 0
+        while not await request.is_disconnected():
+            # Revalidate expiration on long-lived connections without trusting a
+            # caller-supplied identity header.
+            if isinstance(_recipient(authorization), JSONResponse):
+                return
+            for item in page:
+                last_id = item.id
+                payload = json.dumps(item.model_dump(mode="json"), separators=(",", ":"))
+                yield f"id: {item.id}\nevent: notification\ndata: {payload}\n\n"
+            if page:
+                idle_seconds = 0
+                page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
+                continue
+            await asyncio.sleep(2)
+            idle_seconds += 2
+            if idle_seconds >= 14:
+                yield ": heartbeat\n\n"
+                idle_seconds = 0
+            try:
+                page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
+            except (ValueError, psycopg.Error):
+                return
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/notifications/read-all")

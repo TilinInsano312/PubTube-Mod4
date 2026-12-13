@@ -1,8 +1,10 @@
 # Eventos SSE autenticados
 
-Estado: **PENDIENTE** de integración y despliegue seguro. El trabajo de M4 añade filtrado por usuario; los eventos sin propietario confiable deben descartarse y el historial por correlación permanece no disponible hasta autorizar propiedad. La identidad de los eventos y recuperación histórica requieren contrato externo. No habilitar consumo real privado hasta verificar origen, aislamiento de dos usuarios y despliegue. El replay actual en memoria no garantiza recuperación tras reinicio.
+Estado: **PENDIENTE** de integración y despliegue seguro. El timeline tiene un adaptador PostgreSQL durable en PR #27, pero su migración y consumo quedan opt-in y no están desplegados. El modo RabbitMQ exige almacenamiento y una política de propietario explícita; está deshabilitado por defecto hasta que M1/M3 garanticen `ownerId` derivado de identidad autenticada y M2 confirme topología. Eventos sin propietario verificable no se distribuyen. El Gateway DEV actual conserva su configuración previa y no prueba este cambio.
 
 Ruta de trabajo: `GET /api/events/stream`, cabecera `Authorization: Bearer …`; opcional `correlationId` y `Last-Event-ID`. Los mensajes pueden incluir `id`, `event` y `data` JSON; `: heartbeat` es comentario. `correlationId` solo filtra, no concede acceso. La API nativa `EventSource` no permite añadir cabecera Bearer; usar `fetch` y procesar SSE, o una librería SSE compatible con cabeceras. Nunca poner JWT en query string.
+
+Las notificaciones privadas tienen la ruta independiente `GET /api/notifications/stream`. Usa el mismo Bearer JWT y `Last-Event-ID`, pero recupera el cursor desde PostgreSQL acotado al destinatario. Está desactivada por defecto mediante `NOTIFICATIONS_STREAM_ENABLED=false`; no debe confundirse con el timeline de eventos, que sigue bloqueado sin una política de propiedad verificable.
 
 Ejemplo ilustrativo para lectura de una conexión; no ofrece reconexión automática ni procesamiento de todos los campos SSE, así que usar un parser SSE completo en producción:
 

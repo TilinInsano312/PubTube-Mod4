@@ -62,3 +62,7 @@ Tarjetas inventariadas: 57. No se inferieron criterios ni estados técnicos para
 | [Definición de backlog general y sprint backlog para sprint 0 y sprint 1](https://trello.com/c/im5bM0cn) | Sprint 0: completed tasks | PENDIENTE | Revisar criterios y pruebas |
 | [Levantar y llenar tablero Trello](https://trello.com/c/Zkf35NoT) | Sprint 0: completed tasks | PENDIENTE | Revisar criterios y pruebas |
 | [Definir plan de Observabilidad](https://trello.com/c/ShCmbN1h) | Sprint 0: completed tasks | PENDIENTE | Revisar criterios y pruebas |
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.

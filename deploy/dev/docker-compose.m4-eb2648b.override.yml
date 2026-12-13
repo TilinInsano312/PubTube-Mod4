@@ -1,0 +1,32 @@
+# DEV rollout overlay for M4 only. Keep the active base file and secrets on the VPS.
+# Image digests and revision are verified against the GHCR develop pipeline.
+services:
+  dashboard-api:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:c36d1c403c276d92b0d22a2d9497bbf8bfc03c03a8ea9783de84b054312114b3
+    restart: unless-stopped
+    labels:
+      wud.watch: "false"
+    environment:
+      DASHBOARD_PORT: "8004"
+    networks:
+      - module4-internal
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+  notifications-service:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:a9af7046d244dd1423cdf13174d0dd318ec28e24a50603bfe34e9f94763d6a40
+    labels:
+      wud.watch: "false"
+    environment:
+      NOTIFICATIONS_CONSUMER_ENABLED: "false"
+  gateway:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:b3dda73eb8db8df3c4bb23dd78e5b43f64b57be65ef88d941977931fc0bf8749
+    labels:
+      wud.watch: "false"
+    environment:
+      DASHBOARD_URL: "http://dashboard-api:8004"
+      GATEWAY_PUBLIC_TEST_ROUTES: "false"
+      EVENTS_SOURCE: "mock"

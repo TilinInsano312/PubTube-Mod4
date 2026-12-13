@@ -280,13 +280,21 @@ class RabbitMQEventSource:
             envelope.causation_id,
         )
         try:
-            await self._hub.publish(envelope)
+            resolve_owner = getattr(self._hub.policy, "owner_id", lambda _event: None)
+            owner_unverified = (
+                self._hub.store is not None
+                and self._hub.policy.available
+                and resolve_owner(envelope) is None
+            )
+            accepted = await self._hub.publish(envelope)
             await message.ack()
-            self._logger.info(
-                "event accepted from rabbitmq",
+            self._logger.log(
+                logging.WARNING if owner_unverified else logging.INFO,
+                "rabbitmq event ignored because owner is unverified" if owner_unverified else "event processed from rabbitmq",
                 extra={
                     "eventId": envelope.id,
                     "eventType": envelope.type,
+                    "eventDisposition": "owner_unverified" if owner_unverified else ("accepted" if accepted else "duplicate"),
                     "transport": "rabbitmq",
                 },
             )
