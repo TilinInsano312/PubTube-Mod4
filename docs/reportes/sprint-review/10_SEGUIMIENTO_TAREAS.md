@@ -7,6 +7,7 @@
 - Operaciones de lectura, paginación y marcado de notificaciones por usuario.
 - Repositorio de proyección de dashboard y migración, inactivos por defecto.
 - Configuración propuesta de mensajería, revisión OCI, WUD optativo y CORS configurable con orígenes explícitos.
+- Canal SSE durable de notificaciones preparado en PR #26, con cursor PostgreSQL por destinatario y activación opt-in.
 - Inventario Trello y matriz UI en lectura; documentación de seguridad y smoke E2E.
 
 ## En progreso
@@ -17,7 +18,7 @@
 ## Pendientes
 
 - Conectar fuente de identidad y de eventos autorizada; reconciliación histórica; establecer estado de sincronización real del dashboard.
-- Push privado y recuperación durable de timeline; integración E2E con M1, M2 y M3.
+- Push privado del timeline de eventos y recuperación E2E con M1, M2 y M3. El stream durable de notificaciones está preparado en PR #26, pero aún no está integrado ni activado en DEV.
 - Suite E2E de escritura completa, pruebas de reinicio del broker y prueba funcional autenticada en DEV.
 - Verificar CORS con el origen real de frontend y completar OAuth, trazabilidad, OpenAPI y escenarios de frontend.
 - Revisar, integrar y desplegar mediante el flujo establecido; verificar digest, revisión y WUD.
