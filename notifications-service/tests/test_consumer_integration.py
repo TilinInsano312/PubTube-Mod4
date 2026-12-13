@@ -18,8 +18,11 @@ def test_real_broker_to_postgres():
     database = os.getenv("M4_TEST_DATABASE_URL", "")
     if not broker or not database:
         pytest.skip("disposable RabbitMQ and PostgreSQL URLs are required")
-    if urlparse(database).path != "/m4_isolated_test":
+    database_target = urlparse(database)
+    if database_target.path != "/m4_isolated_test" or database_target.hostname not in {"localhost", "127.0.0.1", "pg", "postgres"}:
         pytest.fail("integration tests require the dedicated m4_isolated_test database")
+    if urlparse(broker).hostname not in {"localhost", "127.0.0.1", "rabbit", "rabbitmq"}:
+        pytest.fail("integration tests require an isolated RabbitMQ host")
     migration = (Path(__file__).parents[1] / "notifications_app/migrations/001_notifications.sql").read_text()
     migration = migration.replace("CREATE TABLE notifications", "CREATE TABLE IF NOT EXISTS notifications")
     migration = migration.replace("CREATE INDEX notifications", "CREATE INDEX IF NOT EXISTS notifications")
@@ -36,8 +39,8 @@ def test_real_broker_to_postgres():
         repo = NotificationRepository(database)
         conn = await aio_pika.connect_robust(broker)
         channel = await conn.channel()
-        queue = await channel.declare_queue(queue_name, durable=False)
-        dlq = await channel.declare_queue(f"{queue_name}.dlq", durable=False)
+        queue = await channel.declare_queue(queue_name, durable=True)
+        dlq = await channel.declare_queue(f"{queue_name}.dlq", durable=True)
         retry = await channel.declare_exchange(retry_name, aio_pika.ExchangeType.DIRECT)
         dead = await channel.declare_exchange(dlq_name, aio_pika.ExchangeType.DIRECT)
         await dlq.bind(dead, queue_name)

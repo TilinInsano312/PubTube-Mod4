@@ -10,7 +10,6 @@ import aio_pika
 import pytest
 
 from app.events.access import ContractOwnerEventAccessPolicy
-from app.events.contracts import EventEnvelope
 from app.events.hub import EventHub
 from app.events.source import RabbitMQEventSource
 from app.events.timeline_store import PostgresTimelineStore
