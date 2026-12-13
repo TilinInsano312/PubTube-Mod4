@@ -1,0 +1,7 @@
+# Superposición DEV M4 eb2648b
+
+Esta superposición fija las tres imágenes M4 al digest probado de ARM64 y no altera M1/M2/M3 ni las redes del broker. Se aplica junto con el Compose efectivo de `/opt/pubtube-mod4`, no lo sustituye. Los consumidores de eventos privados y WUD de Gateway permanecen desactivados. La fuente del dashboard no está sincronizada y puede responder 503. Es un cambio manual temporal documentado hasta integrar un Compose coherente y un procedimiento WUD compatible; WUD usa únicamente el archivo base, por lo que no debe activarse para estos servicios mientras se use la superposición.
+
+Antes de aplicar: respaldar de forma privada el Compose y la configuración, registrar los IDs de imagen activos y etiquetar la imagen previa de notificaciones. Validar con `docker compose -f docker-compose.prod.yml -f docker-compose.m4-eb2648b.override.yml config --quiet`. Crear dashboard, recrear notificaciones y Gateway individualmente con `up -d --no-deps`. No reiniciar bases ni otros módulos.
+
+Rollback: restaurar la configuración respaldada y la imagen anterior de notificaciones mediante una superposición de rollback preparada durante el despliegue; ejecutar `up -d --no-deps` únicamente para notificaciones y Gateway con la imagen local `pubtube-gateway:dashboard-private`. Si es necesario detener el dashboard creado para esta operación, verificar previamente sus dependencias. No usar `down -v` ni borrar volúmenes. Verificar health, autenticación y conectividad tras rollback.

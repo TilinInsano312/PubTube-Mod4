@@ -1,0 +1,7 @@
+# Preparación Sprint Review
+
+Estado **PENDIENTE**. Puede demostrarse en vivo el Gateway DEV respondiendo health, Swagger, rechazo sin autenticación y conectividad interna de los servicios M4, distinguiendo health de funcionalidad. Las pruebas autenticadas pueden repetirse de forma segura con identidad de prueba autorizada sin mostrar tokens. Dashboard responde 503 y SSE está cerrado por seguridad; no presentarlos como operativos. No se ha demostrado publicación ni notificaciones reales por RabbitMQ. Ver resultados y procedimiento en `11_VALIDACION_POST_DESPLIEGUE.md` y `12_RESULTADOS_E2E.md`.
+
+Para demostrar el flujo completo se necesita completar proyección y sincronización autorizada del dashboard, autorización durable de eventos y push, y acordar contratos de M1/M2/M3. CORS debe configurarse para el origen frontend real. Preparar una demostración de contingencia que explique explícitamente qué es fixture y qué está comprobado en DEV.
+
+Los PR #22 (despliegue), #23 (documentación frontend), #24 (dashboard), #25 (E2E/RabbitMQ aislado) y #26 (SSE durable de notificaciones) tienen checks anteriores de servicio, integración y Compose aprobados; el commit reciente de #25 aún está en CI. PR #26 está listo para revisión. El PR #27 (timeline durable) aprobó los cinco jobs de servicio, integración y Compose; publicación GHCR omitida por tratarse de PR. Ninguno de estos cambios está integrado en `develop` ni desplegado en DEV. Los checks no prueban integración de negocio con M1/M2/M3.

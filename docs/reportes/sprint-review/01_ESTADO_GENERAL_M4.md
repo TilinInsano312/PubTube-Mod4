@@ -23,3 +23,7 @@ Las rutas incorporadas se basan en controladores de M1 develop. Las pruebas de p
 - **PENDIENTE:** fuente y reconciliación autorizada del dashboard, autorización productiva de eventos, mensajería completa y push privado, pruebas E2E de escritura, validación CORS con el frontend real y despliegue. Los componentes internos faltantes no deben atribuirse íntegramente a otros equipos.
 
 La matriz de UI y el catálogo frontend identifican contratos de trabajo y limitaciones; no constituyen prueba de integración real. La herramienta E2E implementa solo smoke de lectura y documenta explícitamente los escenarios pendientes. La recuperación del proxy autenticado del dashboard incorpora cambios preexistentes del checkout original, sin modificar dicho checkout.
+
+## Actualización 2026-12-12: despliegue DEV
+
+El PR #21 se integró en `eb2648b`; los tres servicios M4 ahora ejecutan esa revisión con healthchecks saludables. La evidencia y las diferencias temporales de Compose están en [validación posterior](11_VALIDACION_POST_DESPLIEGUE.md). El flujo E2E de negocio sigue PENDIENTE.
