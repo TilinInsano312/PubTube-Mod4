@@ -48,6 +48,9 @@ class Settings(BaseSettings):
         default="mock",
         validation_alias="EVENTS_SOURCE",
     )
+    timeline_database_url: str = Field(default="", validation_alias="GATEWAY_TIMELINE_DATABASE_URL")
+    event_owner_contract_enabled: bool = Field(default=False, validation_alias="GATEWAY_EVENT_OWNER_CONTRACT_ENABLED")
+    event_owner_trusted_sources: str = Field(default="", validation_alias="GATEWAY_EVENT_OWNER_TRUSTED_SOURCES")
     events_heartbeat_seconds: float = Field(
         default=15.0,
         gt=0,
