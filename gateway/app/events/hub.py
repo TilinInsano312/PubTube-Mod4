@@ -1,4 +1,4 @@
-"""In-memory fan-out hub with bounded replay for SSE subscribers."""
+"""Owner-scoped event fan-out with bounded memory and optional durable replay."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 
 from .access import EventAccessPolicy, UnavailableEventAccessPolicy
 from .contracts import EventEnvelope
+from .timeline_store import TimelineStore
 
 
 EventInput = EventEnvelope | Mapping[str, Any]
@@ -84,12 +85,14 @@ class EventSubscription:
 class EventHub:
     """Validate, deduplicate and fan out events to timeline subscribers."""
 
-    def __init__(self, *, replay_size: int = 256, queue_size: int = 128, policy: EventAccessPolicy | None = None) -> None:
+    def __init__(self, *, replay_size: int = 256, queue_size: int = 128,
+                 policy: EventAccessPolicy | None = None, store: TimelineStore | None = None) -> None:
         if replay_size < 1:
             raise ValueError("replay_size must be positive")
         if queue_size < 1:
             raise ValueError("queue_size must be positive")
         self.policy = policy if policy is not None else UnavailableEventAccessPolicy()
+        self.store = store
         self._replay_size = replay_size
         self._queue_size = queue_size
         self._events: deque[EventEnvelope] = deque()
@@ -111,6 +114,14 @@ class EventHub:
                 raise RuntimeError("event hub is closed")
             if envelope.id in self._event_ids:
                 return False
+            resolve_owner = getattr(self.policy, "owner_id", lambda _event: None)
+            owner_id = resolve_owner(envelope)
+            if self.store is not None and self.policy.available and owner_id is None:
+                return False
+            if self.store is not None and owner_id is not None:
+                stored = await asyncio.to_thread(self.store.store, owner_id, envelope)
+                if not stored:
+                    return False
             if len(self._events) >= self._replay_size:
                 removed = self._events.popleft()
                 self._event_ids.discard(removed.id)
@@ -143,7 +154,18 @@ class EventHub:
                 correlation_id=normalized_correlation,
                 max_queue_size=self._queue_size,
             )
-            replay = self._replay_after(normalized_last_id, subscription)
+            resolve_user_owner = getattr(self.policy, "owner_id_for_user", lambda _user: None)
+            owner_id = resolve_user_owner(user_id) if self.store is not None else None
+            if self.store is not None and normalized_last_id and owner_id:
+                replay = await asyncio.to_thread(
+                    self.store.replay,
+                    owner_id,
+                    normalized_last_id,
+                    correlation_id=normalized_correlation,
+                    limit=self._replay_size,
+                )
+            else:
+                replay = self._replay_after(normalized_last_id, subscription)
             self._subscriptions.add(subscription)
             for event in replay:
                 if subscription.matches(event):

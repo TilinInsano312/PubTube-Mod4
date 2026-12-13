@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -54,6 +55,8 @@ async def stream_events(
             status_code=503,
             detail="Event stream is temporarily unavailable",
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid owner-scoped event cursor") from exc
 
     EVENT_STREAM_CONNECTIONS.labels(SSE_TRANSPORT).inc()
 
@@ -61,6 +64,10 @@ async def stream_events(
         try:
             yield f"retry: {settings.events_stream_retry_milliseconds}\n\n"
             while True:
+                claims = getattr(request.state, "jwt_claims", {})
+                expiration = claims.get("exp") if isinstance(claims, dict) else None
+                if isinstance(expiration, (int, float)) and time.time() >= expiration:
+                    break
                 if await request.is_disconnected():
                     break
                 try:
