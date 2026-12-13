@@ -1,0 +1,9 @@
+# Proyección de dashboard
+
+La fuente PostgreSQL de M4 se registra en el arranque solo si se configura `DASHBOARD_DATABASE_URL`. El servicio aplica migraciones aditivas con bloqueo transaccional; no accede a la base de M3. Además debe configurarse la misma verificación de firma, issuer, audience y secreto que en Gateway mediante `JWT_SECRET_FILE`, `JWT_ALGORITHM`, `JWT_ISSUER` y `JWT_AUDIENCE`. Nunca exponer la base ni el servicio fuera de la red privada autorizada.
+
+La consulta valida por separado un JWT con `kind=user` y utiliza su `sub` como propietario. Un token de servicio recibe 403. Filtros `from`, `to`, `state`, `limit` y `offset` se aplican al propietario; `items` está paginado y los conteos corresponden al filtro completo. Estado y consulta comparten un snapshot transaccional. `/ready` comprueba la conexión y el esquema, no que cada usuario esté sincronizado.
+
+Sin una sincronización autorizada, la respuesta es 503 `DASHBOARD_NOT_SYNCHRONIZED`, incluso si no hay filas. Los estados `unsynchronized`, `syncing`, `pending` y `error` no devuelven ceros. Solo una integración confiable debe cambiar el estado de un propietario a `ready`, después de reconciliar un snapshot completo y demostrar que no faltan eventos; `set_synchronization_state` no se expone por HTTP. Una consulta lista y vacía devuelve cero. Un error de base devuelve 503 sin detalles internos.
+
+`reconciliation.AuthorizedSnapshotSource` es una interfaz propuesta y su implementación por defecto falla cerrada. Aún falta un contrato M3 con listado completo autorizado, identificador estable de publicación, versión/orden y un watermark de snapshot coordinado con los eventos, además de un reconciliador transaccional que resuelva el solapamiento con mensajes concurrentes y detecte eliminaciones. No se cambia automáticamente a `ready`; hasta cerrar ese trabajo el dashboard en DEV no debe anunciar datos completos. Las pruebas de fixtures no demuestran integración M3.

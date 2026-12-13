@@ -2,7 +2,7 @@
 
 import re
 from datetime import date, datetime, time, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
@@ -52,11 +52,20 @@ class DashboardCounts(BaseModel):
     failed: int = Field(ge=0, strict=True)
 
 
+class ProjectedDashboardData(DashboardCounts):
+    """A complete, owner-scoped projection page and its unpaginated counts."""
+
+    items: list[dict[str, Any]]
+    limit: int
+    offset: int
+    syncStatus: Literal["ready"]
+
+
 class DashboardResponse(BaseModel):
     """Standard successful dashboard response."""
 
     status: Literal["ok"] = "ok"
-    data: DashboardCounts
+    data: ProjectedDashboardData | DashboardCounts
 
 
 class DashboardError(BaseModel):

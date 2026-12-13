@@ -46,6 +46,13 @@ class ProjectionConflict(ValueError):
     """An event or publication was already associated with a different identity."""
 
 
+class ProjectionNotReady(Exception):
+    """No authoritative snapshot is known for this owner."""
+
+    def __init__(self, state: str):
+        self.state = state
+
+
 class PublicationProjection:
     """Transactional, owner-scoped projection; no authoritative sync is implied."""
 
@@ -56,15 +63,16 @@ class PublicationProjection:
 
     def migrate(self) -> None:
         """Apply the projection schema under an advisory transaction lock."""
-        migration = Path(__file__).parent / "migrations" / "001_publication_projection.sql"
+        migrations = sorted((Path(__file__).parent / "migrations").glob("*.sql"))
         with psycopg.connect(self.database_url) as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_xact_lock(7042027)")
                 cursor.execute("CREATE TABLE IF NOT EXISTS dashboard_schema_migrations (version text PRIMARY KEY)")
-                cursor.execute("SELECT 1 FROM dashboard_schema_migrations WHERE version = %s", (migration.name,))
-                if cursor.fetchone() is None:
-                    cursor.execute(migration.read_text(encoding="utf-8"))
-                    cursor.execute("INSERT INTO dashboard_schema_migrations (version) VALUES (%s)", (migration.name,))
+                for migration in migrations:
+                    cursor.execute("SELECT 1 FROM dashboard_schema_migrations WHERE version = %s", (migration.name,))
+                    if cursor.fetchone() is None:
+                        cursor.execute(migration.read_text(encoding="utf-8"))
+                        cursor.execute("INSERT INTO dashboard_schema_migrations (version) VALUES (%s)", (migration.name,))
 
     def apply(self, event: PublicationEvent) -> bool:
         """Apply a newer event atomically; return False for duplicate or stale events.
@@ -105,7 +113,7 @@ class PublicationProjection:
 
     def query(self, owner_id: str, *, from_at: datetime | None = None,
               to_at: datetime | None = None, state: State | None = None,
-              limit: int = 50, offset: int = 0) -> tuple[dict[str, int], list[dict]]:
+              limit: int = 50, offset: int = 0, require_ready: bool = False) -> tuple[dict[str, int], list[dict]]:
         """Return unpaginated counts and a page, scoped to a verified owner.
 
         Both date bounds are inclusive and refer to the scheduled timestamp.
@@ -137,8 +145,35 @@ class PublicationProjection:
         with psycopg.connect(self.database_url, row_factory=dict_row) as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                if require_ready:
+                    cursor.execute("SELECT state FROM m4_dashboard_sync WHERE owner_id = %s", (owner_id,))
+                    sync = cursor.fetchone()
+                    if sync is None or sync["state"] != "ready":
+                        raise ProjectionNotReady(sync["state"] if sync else "unsynchronized")
                 cursor.execute("SELECT state, count(*) AS total FROM m4_publications WHERE " + where + " GROUP BY state", args)
                 counts = {key: 0 for key in ("scheduled", "published", "failed")}
                 counts.update({row["state"]: row["total"] for row in cursor.fetchall()})
                 cursor.execute("SELECT * FROM m4_publications WHERE " + where + " ORDER BY scheduled_at DESC, publication_id LIMIT %s OFFSET %s", [*args, limit, offset])
                 return counts, cursor.fetchall()
+
+    def synchronization_state(self, owner_id: str) -> str:
+        """Read synchronization status; absence means no authoritative snapshot."""
+        if not owner_id.strip():
+            raise ValueError("verified owner required")
+        with psycopg.connect(self.database_url) as connection:
+            row = connection.execute("SELECT state FROM m4_dashboard_sync WHERE owner_id = %s", (owner_id,)).fetchone()
+            return row[0] if row else "unsynchronized"
+
+    def set_synchronization_state(self, owner_id: str, state: str) -> None:
+        """Trusted reconciler only; never expose this operation via HTTP."""
+        if not owner_id.strip() or state not in ("syncing", "ready", "pending", "error"):
+            raise ValueError("invalid synchronization state")
+        with psycopg.connect(self.database_url) as connection:
+            connection.execute("""INSERT INTO m4_dashboard_sync (owner_id, state) VALUES (%s, %s)
+                ON CONFLICT (owner_id) DO UPDATE SET state=excluded.state, updated_at=now()""", (owner_id, state))
+
+    def ping(self) -> None:
+        with psycopg.connect(self.database_url, connect_timeout=3) as connection:
+            connection.execute("SELECT 1 FROM m4_dashboard_sync LIMIT 1")
+            connection.execute("SELECT 1 FROM m4_publications LIMIT 1")
+            connection.execute("SELECT 1 FROM m4_publication_events LIMIT 1")

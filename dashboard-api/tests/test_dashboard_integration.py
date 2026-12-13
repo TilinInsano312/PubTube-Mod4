@@ -1,6 +1,11 @@
 """Verify the HTTP contract through real aggregation and a simulated M3 source."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+
+import jwt
+from dashboard_app.core.config import settings
+from dashboard_app.services.dashboard import PublicationDashboardAdapter
 
 import httpx
 import pytest
@@ -42,11 +47,21 @@ class SimulatedM3Source:
 
 
 @pytest.fixture
-def dashboard_integration():
+def dashboard_integration(monkeypatch):
+    monkeypatch.setattr(settings, "database_url", "")
+    monkeypatch.setattr(settings, "jwt_secret", "test-only-secret-at-least-32-characters")
+    monkeypatch.setattr(settings, "jwt_secret_file", "")
     test_app = create_app()
     source = SimulatedM3Source()
-    test_app.state.dashboard_aggregator = PublicationDashboardService(source)
+    class ScopedProjection:
+        def query(self, owner, *, from_at, to_at, **kwargs):
+            assert owner == "viewer" and kwargs["require_ready"]
+            adapter = PublicationDashboardAdapter(PublicationDashboardService(source))
+            return asyncio.run(adapter.aggregate(from_=from_at, to=to_at)).model_dump(), []
+    test_app.state.publication_projection = ScopedProjection()
     with TestClient(test_app) as client:
+        token = jwt.encode({"sub":"viewer", "kind":"user", "exp":datetime.now(timezone.utc) + timedelta(minutes=5)}, settings.jwt_secret, algorithm="HS256")
+        client.headers["Authorization"] = "Bearer " + token
         yield client, source
 
 
@@ -58,7 +73,7 @@ def test_endpoint_aggregates_each_state(dashboard_integration, state):
     expected = {"scheduled": 0, "published": 0, "failed": 0}
     expected[state] = 2
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": expected}
+    assert {k: response.json()["data"][k] for k in expected} == expected
     assert response.headers["X-Correlation-Id"] == "dashboard-state"
     assert source.calls == [(None, None)]
 
@@ -71,7 +86,7 @@ def test_endpoint_aggregates_combined_states(dashboard_integration):
     ]
     response = client.get("/api/dashboard")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": {"scheduled": 2, "published": 1, "failed": 1}}
+    assert {k: response.json()["data"][k] for k in ("scheduled", "published", "failed")} == {"scheduled": 2, "published": 1, "failed": 1}
 
 
 @pytest.mark.parametrize("params, expected, lower, upper", [
@@ -101,7 +116,7 @@ def test_endpoint_filters_actual_records(dashboard_integration, params, expected
     ]
     response = client.get("/api/dashboard", params=params)
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": expected}
+    assert {k: response.json()["data"][k] for k in expected} == expected
     assert source.calls == [(lower, upper)]
 
 
@@ -114,7 +129,7 @@ def test_endpoint_returns_empty_aggregation(dashboard_integration, records, para
     source.records = records
     response = client.get("/api/dashboard", params=params)
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": {"scheduled": 0, "published": 0, "failed": 0}}
+    assert {k: response.json()["data"][k] for k in ("scheduled", "published", "failed")} == {"scheduled": 0, "published": 0, "failed": 0}
 
 
 @pytest.mark.parametrize("params", [
@@ -157,19 +172,18 @@ def test_m3_failure_crosses_aggregation_and_preserves_standard_error(
     assert source.calls == [(None, None)]
 
 
-def test_public_dashboard_calls_source_without_jwt(dashboard_integration):
+def test_dashboard_rejects_missing_jwt(dashboard_integration):
     client, source = dashboard_integration
-    response = client.get("/api/dashboard")
-    assert response.status_code == 200
-    assert "WWW-Authenticate" not in response.headers
-    assert source.calls == [(None, None)]
+    response = client.get("/api/dashboard", headers={"Authorization": ""})
+    assert response.status_code == 401
+    assert source.calls == []
 
 
-def test_real_dashboard_serves_registered_domain_aggregation(dashboard_integration, monkeypatch):
+def test_unscoped_aggregator_does_not_run(dashboard_integration, monkeypatch):
     _, source = dashboard_integration
     source.records = [publication("real-route", "published")]
     monkeypatch.setattr(app.state, "dashboard_aggregator", PublicationDashboardService(source), raising=False)
     with TestClient(app) as dashboard:
         response = dashboard.get("/api/dashboard")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "data": {"scheduled": 0, "published": 1, "failed": 0}}
+    assert response.status_code == 503
+    assert source.calls == []

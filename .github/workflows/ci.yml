@@ -46,6 +46,7 @@ jobs:
     env:
       TEST_NOTIFICATIONS_DATABASE_URL: postgresql://module4:test_password@localhost:5432/m4_isolated_test
       M4_TEST_DATABASE_URL: postgresql://module4:test_password@localhost:5432/m4_isolated_test
+      DASHBOARD_TEST_DATABASE_URL: postgresql://module4:test_password@localhost:5432/m4_isolated_test
       M4_TEST_RABBIT_URL: amqp://m4_test:temporary_test_only@localhost:5672/
       PYTHONPATH: ${{ github.workspace }}/${{ matrix.service }}
     defaults:
