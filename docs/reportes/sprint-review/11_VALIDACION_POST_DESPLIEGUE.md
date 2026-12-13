@@ -8,6 +8,8 @@ Revalidación de solo lectura 2026-12-13 01:56 UTC: M4 continúa con los mismos 
 
 Revalidación de solo lectura 2026-12-13 01:58 UTC: Gateway, Dashboard API y Notifications siguen `healthy` con los mismos digests y SHA OCI; `GET /api/health` y `/openapi.json` dieron 200, mientras `/api/dashboard` y `/api/notifications` sin JWT dieron 401. M1 estaba `Restarting (1)`; no se modificó. Las PR #24–#27 permanecen sin integrar/desplegar, por tanto el código de esas ramas no es el desplegado. No se hicieron escrituras en DEV.
 
+Revalidación adicional 2026-12-13 02:02 UTC: los tres servicios M4 siguen `healthy`, SHA OCI `eb2648b2c7b5dbfaf4a1bf466e07f024dac1cb41`; health y OpenAPI responden 200, dashboard y notificaciones sin JWT responden 401. M1 continuaba `Restarting (1)`. No se actualizaron contenedores ni se escribieron datos.
+
 | Servicio | Imagen anterior | Digest activo SHA-256 | Estado | WUD |
 |---|---|---|---|---|
 | Gateway | `pubtube-gateway:dashboard-private`, ID `b4a9e2406e5fcf50031061a690556c917a0fbcd3e1c6d58cd39ba4b89691d3b8` | `b3dda73eb8db8df3c4bb23dd78e5b43f64b57be65ef88d941977931fc0bf8749` | healthy | false |
