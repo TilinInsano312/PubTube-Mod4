@@ -4,6 +4,8 @@ Estado: **PENDIENTE** de integración y despliegue seguro. El timeline tiene un 
 
 Ruta de trabajo: `GET /api/events/stream`, cabecera `Authorization: Bearer …`; opcional `correlationId` y `Last-Event-ID`. Los mensajes pueden incluir `id`, `event` y `data` JSON; `: heartbeat` es comentario. `correlationId` solo filtra, no concede acceso. La API nativa `EventSource` no permite añadir cabecera Bearer; usar `fetch` y procesar SSE, o una librería SSE compatible con cabeceras. Nunca poner JWT en query string.
 
+Las notificaciones privadas tienen la ruta independiente `GET /api/notifications/stream`. Usa el mismo Bearer JWT y `Last-Event-ID`, pero recupera el cursor desde PostgreSQL acotado al destinatario. Está desactivada por defecto mediante `NOTIFICATIONS_STREAM_ENABLED=false`; no debe confundirse con el timeline de eventos, que sigue bloqueado sin una política de propiedad verificable.
+
 Ejemplo ilustrativo para lectura de una conexión; no ofrece reconexión automática ni procesamiento de todos los campos SSE, así que usar un parser SSE completo en producción:
 
 ```ts

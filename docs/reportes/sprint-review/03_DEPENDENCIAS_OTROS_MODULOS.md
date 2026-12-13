@@ -23,3 +23,21 @@ Mensaje: «Equipo M3: necesitamos `publishId` y propietario/canal autorizado en 
 ## Frontend y cambios posteriores
 
 M1 debe confirmar la compatibilidad de autenticación y los contratos de URLs prefirmadas en el entorno integrado; M3 debe confirmar el flujo de cookies/CSRF y modo oficial de simulación. M2 debe acordar replay y límites de reintento. Son solicitudes pendientes de validación conjunta, no afirmaciones de defecto en DEV. No se recomienda activar SSE real hasta resolver el aislamiento propio de M4.
+
+## Revisión remota posterior a la integración de M4
+
+Consulta de referencias `git ls-remote` el 2026-12-12 UTC, sin modificar los repositorios de los otros equipos:
+
+| Equipo | Rama consultada | SHA remoto | Diferencia respecto al diagnóstico |
+|---|---|---|---|
+| M1 | develop | `bf24516e23c6b980368f926353b1b623a48b70b4` | Sin cambio |
+| M2 | develop | `7c89b8ef2ea4262e56f84a5b0657a760d15d4b52` | Sin cambio |
+| M3 | dev, solo consulta | `07d13c6c9643f4c998987ebde63f57e3b07b5ac7` | Sin cambio |
+
+Las referencias anteriores son idénticas a los commits auditados. En consecuencia no hay evidencia de resolución de M1-01, M2-01 o M3-01 en esas ramas. Esto no prueba la versión desplegada ni descarta trabajo en otras ramas.
+
+**Indispensable para la demostración integrada:** emisión real y trazable M1 → broker; propiedad y `publishId` confiables de M3; destinatario y topología de notificaciones acordados con M2. Los eventos de M3 revisados `publish.scheduled`, `publish.completed` y `publish.failed` incluyen respectivamente `{contentId,scheduleAt,timezone}`, `{contentId,youtubeVideoId,publishedAt}` y `{contentId,errorCode,attempt,reason}`; no permiten asociar de forma segura una publicación a un usuario. `src/saga.py` de M2 genera `m2.notify.requested` sin destinatario, y la topología de `src/setup_rabbitmq.py` no incluye esa routing key en `q.m4.experience`. Su cola principal deriva rechazos al exchange de retry: no asumir que `reject(requeue=false)` envía directamente a DLQ. Acordar cola independiente y sus rutas con M2.
+
+**Necesario para frontend:** verificar JWT, cookies HttpOnly, origen permitido, `X-CSRF-Protection` en refresh/logout, CORS y URLs prefirmadas de carga; confirmar con M3 modo de simulación oficial antes de cualquier escritura de publicación. **Mejoras posteriores:** estrategia de replay durable, reconciliación y versiones del contrato entre equipos.
+
+**Responsabilidad propia M4:** conectar y verificar componentes de forma segura, aislar usuarios y completar timeline/push, sincronización del dashboard y pruebas E2E. La existencia de interfaces o fixtures en M4 no implica que las dependencias externas estén resueltas. No existen dependencias externas verificadas como resueltas en esta consulta; la integración de M4 en develop resuelve una condición propia de M4, no cambia los contratos de M1/M2/M3.
