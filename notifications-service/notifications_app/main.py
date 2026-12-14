@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,8 +13,8 @@ import psycopg
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .repository import NotificationRepository
 from .consumer import consumer_from_environment
+from .repository import NotificationRepository
 
 
 @asynccontextmanager
@@ -102,7 +103,7 @@ def unread_count(authorization: str = Header(default="")):
 async def stream_notifications(
     request: Request,
     authorization: str = Header(default=""),
-    last_event_id: str = Header(default="", alias="Last-Event-ID"),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ):
     """Stream persisted notifications with a durable owner-scoped cursor."""
     if os.getenv("NOTIFICATIONS_STREAM_ENABLED", "false").lower() != "true":
@@ -111,7 +112,7 @@ async def stream_notifications(
     if isinstance(recipient, JSONResponse):
         return recipient
     try:
-        last_id = UUID(last_event_id) if last_event_id else None
+        last_id = UUID(last_event_id) if last_event_id is not None else None
         repository = _repository()
         page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
     except ValueError:
@@ -123,26 +124,27 @@ async def stream_notifications(
         nonlocal last_id, page
         idle_seconds = 0
         while not await request.is_disconnected():
-            # Revalidate expiration on long-lived connections without trusting a
-            # caller-supplied identity header.
-            if isinstance(_recipient(authorization), JSONResponse):
-                return
             for item in page:
+                # A slow client can outlive its token within one replay page.
+                if isinstance(_recipient(authorization), JSONResponse):
+                    return
                 last_id = item.id
                 payload = json.dumps(item.model_dump(mode="json"), separators=(",", ":"))
                 yield f"id: {item.id}\nevent: notification\ndata: {payload}\n\n"
             if page:
                 idle_seconds = 0
-                page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
-                continue
-            await asyncio.sleep(2)
-            idle_seconds += 2
+            else:
+                await asyncio.sleep(2)
+                idle_seconds += 2
+            if isinstance(_recipient(authorization), JSONResponse):
+                return
             if idle_seconds >= 14:
                 yield ": heartbeat\n\n"
                 idle_seconds = 0
             try:
                 page = await asyncio.to_thread(repository.stream_after, recipient, last_id)
             except (ValueError, psycopg.Error):
+                logging.getLogger(__name__).warning("Notification stream read failed")
                 return
 
     return StreamingResponse(

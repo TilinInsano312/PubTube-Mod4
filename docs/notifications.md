@@ -8,7 +8,7 @@ Respuesta 200 (también para lista vacía):
 {"status":"ok","data":{"notifications":[{"id":"7c364cab-2db7-4a8f-bdc9-302b49c958c1","recipient":"99c16a30-23cf-4e04-ae95-ea0760001e94","channel":"in-app","subject":"Ejemplo","body":"Mensaje","read":false,"created_at":"2026-12-10T12:00:00Z"}]}}
 ```
 
-Sin filtro se devuelven todas, ordenadas por creación descendente; `unreadOnly=true` limita a no leídas. No se implementa el cambio de estado de lectura en esta tarea.
+La lista REST usa `limit=50` (máximo 100) y `offset=0`, con creación descendente. `unreadOnly=true` limita a no leídas.
 
 ## Configuración y migraciones
 
@@ -42,7 +42,7 @@ Las pruebas truncan `notifications`: nunca apuntar a datos compartidos. CI crea 
 
 ## Interfaz para US-D2.T1
 
-El suscriptor deberá integrarse en el proceso/paquete del servicio de notificaciones o usar una interfaz interna acordada; no se ha expuesto ningún endpoint público de escritura. Debe comprobar el contrato de eventos, determinar destinatarios autorizados y entregar un UUID de usuario por destinatario. Usar el identificador estable del evento, no uno nuevo por entrega. Por ejemplo, desde código síncrono:
+El consumidor opcional de `notifications_app/consumer.py` requiere una cola dedicada y un resolver autorizado. No hay endpoint público de escritura. Debe comprobar el contrato de eventos, determinar destinatarios autorizados y entregar un UUID de usuario por destinatario. Usar el identificador estable del evento, no uno nuevo por entrega. Por ejemplo, desde código síncrono:
 
 ```python
 from uuid import UUID
@@ -61,4 +61,28 @@ La unicidad `(event_id, recipient)` persiste tras reinicios y permite el mismo e
 
 `notify.team` se describe con destinatarios, canal, asunto y cuerpo, pero es necesario acordar el formato y correspondencia de destinatarios con UUID de usuario. M2 documenta `m4.team.notified`; confirmar semántica y routing key antes de consumirlo. Eventos de publicación M3 carecen de destinatario. M3 guarda `owner_id` internamente, pero `GET /api/publish/{publish_id}/status` no lo expone, por lo que no existe allí un contrato para resolverlo; se necesita acuerdo entre equipos antes de crear notificaciones para esos eventos. No se deduce un destinatario global.
 
-M3 publica `m3.publish.*`, mientras la configuración anterior de M4 usa `publish.*`; deben acordarse exchange, bindings y transporte antes de integración. En el Compose de producción actual M3 usa por defecto transporte log y el Gateway no está conectado a la red privada RabbitMQ de M2: coordinar despliegue y credenciales con D2.T1/D2.T3. Esta tarea no altera el flujo SSE ni implementa el consumidor. La validación con tokens locales no sustituye un ensayo integrado con un JWT emitido por M3 y secretos compatibles.
+Compose de producción conecta RabbitMQ y el servicio a `messaging-internal`. Confirmar transporte real de M3, bindings, credenciales, cola y resolver antes de habilitar el consumidor. El ensayo de transporte siguiente no demuestra que M3 publique ni que exista una resolución autorizada.
+
+## Push privado US-D2.T3
+
+[Contrato SSE para PubTube-ui](frontend/EVENTOS_SSE.md#notificaciones-privadas). El servicio aplica 001 y 002 al arrancar. Reutiliza `store`, la unicidad por evento y destinatario y `stream_after` con su índice de secuencia. No se requiere otra migración, consumidor ni estado del timeline. El servicio consulta cada 2 s en reposo. El Gateway limita la inactividad del upstream a 35 s. La plantilla Nginx de /api/ desactiva buffering y permite 60 s entre lecturas. Confirmar el proxy efectivo y configurar el origen exacto en `GATEWAY_CORS_ORIGINS` antes de habilitarlo fuera de pruebas.
+
+Desde la raíz, usar exclusivamente un proyecto local desechable y un puerto libre. Ejecutar en un entorno aislado sin tráfico externo. El script crea notificaciones sintéticas con el repositorio y lee el Gateway por HTTP. El último comando elimina los datos del proyecto de prueba.
+
+```sh
+(
+  export GATEWAY_PORT=18053 M4_POSTGRES_DB=t3_sse_test JWT_SECRET="$(openssl rand -hex 32)"
+  export NOTIFICATIONS_STREAM_ENABLED=true OTEL_TRACES_EXPORTER=none GATEWAY_CORS_ORIGINS=https://ui.example
+  docker compose --env-file /dev/null -p pubtubet3 up -d --build --no-deps --wait module4-db notifications-service gateway &&
+  docker compose --env-file /dev/null -p pubtubet3 exec -T -e TEST_GATEWAY_PORT=18053 notifications-service python - < scripts/integration/notifications_sse.py
+)
+docker compose --env-file /dev/null -p pubtubet3 down -v
+```
+
+## Deuda técnica abierta de US-D2.T1
+
+El 14 de diciembre de 2026, `test_real_broker_to_postgres` falló en `notifications-service/tests/test_consumer_integration.py:66` tanto en T3 como en una copia intacta de `develop` (`4dcba83`). La prueba esperaba una fila y observó cero. Una consulta posterior en el entorno aislado de T3 encontró una fila. La prueba consulta las filas antes de comprobar la cola de descarte y sale del bucle cuando recibe el mensaje inválido. Una carrera entre ambas operaciones es una hipótesis pendiente de confirmar.
+
+Para reproducir, desde `notifications-service/` ejecutar `pytest -q tests/test_consumer_integration.py` con `M4_TEST_RABBIT_URL` y `M4_TEST_DATABASE_URL` apuntando a RabbitMQ y PostgreSQL desechables (base `m4_isolated_test`). Para cerrar la deuda, verificar de forma repetible que la reentrega persista exactamente una fila y que el mensaje inválido llegue a la cola de descarte. T3 conserva intactos el consumidor y la prueba.
+
+**Integración real con M3 pendiente.** La prueba del consumidor usa un resolver de prueba y el ensayo SSE inserta datos sintéticos. Sigue pendiente validar una publicación real con destinatario autorizado y JWT de M3.
