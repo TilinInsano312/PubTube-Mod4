@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -101,6 +102,12 @@ def routing_client(
                 },
                 headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
                 request=request,
+            )
+        if request.url.params.get("response") == "compressed":
+            return httpx.Response(
+                200, content=gzip.compress(b'{"ok":true}'),
+                headers={"Content-Encoding": "gzip", "Server": "upstream",
+                         "Date": "Mon, 14 Dec 2026 12:00:00 GMT"},
             )
         if request.url.params.get("failure") == "cookies":
             return httpx.Response(
@@ -432,3 +439,36 @@ def test_event_history_fails_closed_without_ownership_contract(routing_client):
     response = client.get("/api/events/known-correlation", headers={"Authorization": f"Bearer {user_token}"})
     assert response.status_code == 503
     assert observed == []
+
+
+def test_init_preserves_decoded_payload_without_stale_headers(routing_client):
+    client, observed = routing_client
+    response = client.post(
+        "/api/content/init?response=compressed",
+        headers={"Authorization": f"Bearer {create_token()}", "Accept-Encoding": "browser-only"},
+        json={"filename": "test.mp4"},
+    )
+    assert observed[-1].url.path == "/api/content/init"
+    assert "browser-only" not in observed[-1].headers.get("accept-encoding", "")
+    assert response.json() == {"ok": True}
+    assert not {"server", "date", "content-encoding"}.intersection(response.headers)
+
+
+def test_init_requires_session_then_reports_transport_failure(routing_client, monkeypatch):
+    from app.observability.logging import get_logger
+
+    client, observed = routing_client
+    monkeypatch.setattr(settings, "public_test_routes", False)
+    assert client.post("/api/content/init").status_code == 401
+    assert not observed
+    records = []
+    monkeypatch.setattr(get_logger(), "warning", lambda message, **kw: records.append(kw["extra"]))
+    response = client.post(
+        "/api/content/init?failure=connect",
+        headers={"Authorization": f"Bearer {create_token()}"},
+    )
+    assert response.status_code == 502
+    assert response.json()["code"] == "UPSTREAM_UNAVAILABLE"
+    assert len(observed) == 1
+    assert records == [{"upstreamService": "module1", "errorType": "ConnectError",
+                        "errorCode": "UPSTREAM_UNAVAILABLE"}]

@@ -12,7 +12,7 @@ from .errors import (
     UpstreamTimeoutError,
     UpstreamUnavailableError,
 )
-from ..observability.logging import get_correlation_id
+from ..observability.logging import get_correlation_id, get_logger
 from ..observability.tracing import inject_trace_context
 
 
@@ -68,7 +68,8 @@ def build_forward_headers(
         normalized_name = name.lower()
         if (
             normalized_name in hop_by_hop_headers
-            or normalized_name == "host"
+            # Let HTTPX negotiate only encodings it can decode.
+            or normalized_name in {"host", "accept-encoding"}
             or normalized_name in W3C_CONTEXT_HEADERS
         ):
             continue
@@ -189,6 +190,14 @@ class UpstreamHttpClient:
             except httpx.RequestError as exc:
                 span.record_exception(exc)
                 span.set_status(Status(StatusCode.ERROR, "upstream unavailable"))
+                get_logger().warning(
+                    "Upstream request failed",
+                    extra={
+                        "upstreamService": self.module,
+                        "errorType": type(exc).__name__,
+                        "errorCode": UpstreamUnavailableError.code,
+                    },
+                )
                 raise UpstreamUnavailableError(self.module) from exc
 
             span.set_attribute("http.response.status_code", response.status_code)

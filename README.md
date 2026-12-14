@@ -55,10 +55,12 @@ Los futuros targets de M1/M2/M3 se agregan como jobs en `prometheus/prometheus.y
 ## Despliegue automático de `develop`
 
 Cada push a `develop` ejecuta CI y, si pasa, publica las imágenes
-`ghcr.io/tilininsano312/pubtube-mod4:develop` (Gateway) y
-`ghcr.io/tilininsano312/pubtube-mod4:dashboard-develop` (Dashboard) con el
+`ghcr.io/tilininsano312/pubtube-mod4:develop` (Gateway),
+`ghcr.io/tilininsano312/pubtube-mod4:dashboard-develop` (Dashboard) y
+`ghcr.io/tilininsano312/pubtube-mod4:notifications-develop` (notificaciones) con el
 `GITHUB_TOKEN` del workflow. La VPS usa [docker-compose.prod.yml](docker-compose.prod.yml)
-y WUD para actualizar cada servicio cuando cambia su digest. El secreto JWT
+y WUD para actualizar los servicios vigilados. Gateway y notificaciones requieren
+activación explícita tras [verificar el despliegue](docs/module-integration.md#verificar-gateway-y-notificaciones). El secreto JWT
 se crea y conserva únicamente en la VPS y se monta en el Gateway y M3. La
 instalación y los pasos pendientes para M1/M2/M3 están en
 [la guía de integración](docs/module-integration.md).
