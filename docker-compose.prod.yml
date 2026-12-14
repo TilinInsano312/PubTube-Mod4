@@ -311,6 +311,11 @@ services:
 
   notifications-service:
     image: ghcr.io/tilininsano312/pubtube-mod4:notifications-develop
+    labels:
+      wud.watch: "${NOTIFICATIONS_WUD_WATCH:-false}"
+      wud.watch.digest: "true"
+      wud.tag.include: "^notifications-develop$"
+      wud.trigger.include: dockercompose.local
     restart: unless-stopped
     environment:
       NOTIFICATIONS_DATABASE_URL: "postgresql://${M4_POSTGRES_USER:?M4_POSTGRES_USER required}:${M4_POSTGRES_PASSWORD:?M4_POSTGRES_PASSWORD required}@module4-db:5432/${M4_POSTGRES_DB:?M4_POSTGRES_DB required}"

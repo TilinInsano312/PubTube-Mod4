@@ -90,6 +90,7 @@ def _response_from_upstream(upstream_response: httpx.Response) -> Response:
         content=upstream_response.content,
         status_code=upstream_response.status_code,
     )
+    # HTTPX has already decoded the body. Uvicorn supplies Date and Server.
     raw_headers = upstream_response.headers.raw
     hop_by_hop_headers = _hop_by_hop_header_names(raw_headers)
     response.raw_headers = [
@@ -98,7 +99,7 @@ def _response_from_upstream(upstream_response: httpx.Response) -> Response:
             (name, value)
             for name, value in raw_headers
             if name.lower() not in hop_by_hop_headers
-            and name.lower() != b"content-length"
+            and name.lower() not in {b"date", b"server", b"content-encoding"}
         ],
     ]
     return response

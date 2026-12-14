@@ -55,7 +55,7 @@ Con `GATEWAY_PUBLIC_TEST_ROUTES=true` se pueden consultar `/api/content/health` 
 | [M2](https://github.com/CarlosCienfuegos1/PubTube-Modulo2) | API FastAPI, Event Store PostgreSQL, consumidor RabbitMQ, pipeline e imagen pública multi-arquitectura `:develop`. | Integrado en el Compose de producción; mantener sus credenciales y volúmenes privados. |
 | [M3](https://github.com/NahuelCatrileo/DPMod3-2026) | API FastAPI, `/health`, programación, estado, PostgreSQL, emisión y validación JWT; rama de integración `dev`. | Publicar arm64 y completar `/now`, YouTube real y transporte de eventos si se requieren. |
 
-Las ramas por defecto son `main`: M1, M2 y el Gateway usan `develop` para activar la publicación; M3 usa `dev`. WUD actualiza M1, M2 y el Gateway cuando cambia el digest de sus imágenes `:develop`; M3 continúa construyéndose localmente en la VPS.
+Las ramas por defecto son `main`: M1, M2 y el Gateway usan `develop` para activar la publicación; M3 usa `dev`. WUD actualiza M1, M2 y, si se habilita, el Gateway cuando cambia el digest de sus imágenes `:develop`; M3 continúa construyéndose localmente en la VPS.
 
 ## Servicio Dashboard del módulo D
 
@@ -137,3 +137,43 @@ curl -fsS -H 'Authorization: Bearer ACCESS_TOKEN' http://localhost:8000/api/publ
 ```
 
 La imagen local de M3 se reconstruye con `docker compose -f docker-compose.prod.yml build module3-api` al actualizar su rama `dev`; WUD no actualiza esta imagen local.
+
+## Verificar Gateway y notificaciones
+
+Ejecutar desde el directorio de producción, con el Compose efectivo y el
+script de la revisión que se quiere comprobar. Funciona también si la imagen
+anterior todavía no incluye la ruta SSE. No requiere un token de usuario.
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T gateway python - < scripts/ops/check_gateway.py
+docker compose -f docker-compose.prod.yml exec -T notifications-service python -c 'import os; print("SSE:", os.getenv("NOTIFICATIONS_STREAM_ENABLED", "false"))'
+```
+
+El primer comando sale con código 1 si falta una operación en OpenAPI o falla
+la salud interna de M1 o notificaciones. No crea subidas ni comprueba permisos
+de usuario. Si falta el stream, comparar la revisión OCI y el digest con CI.
+Si falla M1, comprobar `MODULE1_URL` (por defecto `http://module1-api:8000`),
+la red compartida y el estado de `module1-api`. Correlacionar el 502 con
+`upstreamService`, `errorType` y `correlationId` del Gateway. Un 401 sin JWT
+es esperado. No activar rutas públicas de prueba para solucionarlo.
+
+Antes de actualizar, respaldar el Compose, entorno, secretos y volumen de M4,
+registrar los digests anteriores y comprobar que el dashboard sigue protegido.
+Con el Compose revisado y las imágenes GHCR aprobadas, configurar el origen
+exacto del navegador en `GATEWAY_CORS_ORIGINS` y `NOTIFICATIONS_STREAM_ENABLED=true`
+en el entorno protegido. Esto no requiere habilitar consumidores RabbitMQ.
+Revisar las migraciones antes de recrear los servicios.
+
+```sh
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml pull notifications-service gateway
+docker compose -f docker-compose.prod.yml up -d --no-deps --wait notifications-service
+docker compose -f docker-compose.prod.yml up -d --no-deps --wait gateway
+```
+
+Repetir las comprobaciones y validar con una sesión de prueba autorizada.
+Un stream desactivado devuelve 503 en esta revisión. Para revertir, restaurar
+la configuración y los digests anteriores compatibles con el esquema, sin
+eliminar volúmenes. La vigilancia por digest de ambos servicios es optativa
+(`GATEWAY_WUD_WATCH=true` y `NOTIFICATIONS_WUD_WATCH=true` por separado),
+requiere recrearlos y no sincroniza el Compose.
