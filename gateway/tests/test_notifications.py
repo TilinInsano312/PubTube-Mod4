@@ -167,3 +167,49 @@ def test_gateway_notification_mutations_are_recipient_scoped(client, repository)
     assert client.post("/api/notifications/read-all", headers=alice_headers).json()["data"]["updated"] == 2
     assert client.get("/api/notifications/unread-count", headers=alice_headers).json()["data"]["count"] == 0
     assert client.get("/api/notifications/unread-count", headers=bob_headers).json()["data"]["count"] == 0
+
+
+def test_stream_auth_and_contract(client):
+    path = "/api/notifications/stream"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers(uuid4(), exp=1)).status_code == 401
+    assert client.get(path, headers=headers(uuid4(), kind="service")).status_code == 403
+    assert client.get(path, headers=headers("bad-sub")).status_code == 403
+    operation = client.get("/openapi.json").json()["paths"][path]["get"]
+    assert operation["parameters"][0]["name"] == "Last-Event-ID"
+    assert set(operation["responses"]) == {"200", "400", "401", "403", "503"}
+    assert "text/event-stream" in operation["responses"]["200"]["content"]
+
+
+def test_stream_relay_closes_on_read_error(client, monkeypatch):
+    closed = []
+
+    class BrokenStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b": heartbeat\n\n"
+            raise httpx.ReadTimeout("stalled")
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def send(self, request, *, stream):
+        assert stream and request.headers["Last-Event-ID"] == cursor
+        assert "x-user-id" not in request.headers and not request.url.query
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=BrokenStream())
+
+    cursor = str(uuid4())
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    response = client.get("/api/notifications/stream?userId=other",
+                          headers={**headers(uuid4()), "Last-Event-ID": cursor, "X-User-Id": "other"})
+    assert response.content == b": heartbeat\n\n"
+    assert closed == [True]
+
+
+def test_stream_unavailable_before_headers(client, monkeypatch):
+    async def timeout(self, request, *, stream):
+        raise httpx.ReadTimeout("stalled")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", timeout)
+    response = client.get("/api/notifications/stream", headers=headers(uuid4()))
+    assert response.status_code == 503
+    assert response.json()["code"] == "NOTIFICATIONS_UNAVAILABLE"
