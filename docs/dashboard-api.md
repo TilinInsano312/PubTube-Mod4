@@ -1,11 +1,10 @@
 # API del dashboard
 
 `GET /api/dashboard` devuelve los conteos de publicaciones programadas,
-publicadas y fallidas dentro de un rango temporal opcional. Es una ruta pública:
-no requiere JWT, incluso si llega una cabecera Authorization inválida. El
-Gateway conserva rate limiting y reenvía la consulta al servicio independiente
-`dashboard-api`, definido por `DASHBOARD_URL`. Las demás rutas mantienen su
-autenticación. El contrato aparece en `/docs` y `/openapi.json` sin esquema Bearer.
+publicadas y fallidas dentro de un rango temporal opcional. El Gateway exige Bearer,
+aplica rate limiting y conserva los filtros. Dashboard valida el JWT de usuario
+antes de leer publicaciones. Una sesión inválida devuelve 401. Una identidad
+de servicio carece de autorización para los conteos personales.
 
 ## Filtros
 
@@ -22,8 +21,7 @@ todo el rango disponible. `from` no puede ser posterior a `to`.
 Se rechazan fechas inexistentes, valores vacíos, timestamps sin zona y valores
 numéricos. Los offsets positivos deben codificarse en la URL (`%2B` para `+`).
 
-Ejemplo: `GET /api/dashboard?from=2026-10-01&to=2026-10-05` con
-sin cabecera Authorization.
+Ejemplo: `GET /api/dashboard?from=2026-10-01&to=2026-10-05` con la cabecera `Authorization: Bearer <JWT>`.
 
 ## Respuestas
 
@@ -55,35 +53,24 @@ La normalización de 429 se aplica a esta ruta para conservar el contrato públi
 Los mensajes no exponen excepciones internas. Un error HTTP emitido por el
 Dashboard conserva su cuerpo y código al pasar por el Gateway.
 
-## Integración de la agregación
+## Fuente y aislamiento
 
-El agregador de dominio `PublicationDashboardService` vive en
-`dashboard-api/dashboard_app/services/publication_dashboard.py`. La integración
-se realiza registrando `app.state.dashboard_aggregator` en la aplicación del
-Dashboard, no en la del Gateway. Puede ser ese servicio o una implementación
-del contrato asíncrono del Dashboard:
+Con `DASHBOARD_DATABASE_URL` se usa la proyección por propietario. Si aún
+no está sincronizada devuelve 503. Sin esa variable, configurar
+`DASHBOARD_M3_URL` con el origen interno de confianza de M3 (sin /api).
+Compose de producción usa http://module3-api:8000. Sin fuente se devuelve 503.
 
-```python
-async def aggregate(*, from_: datetime | None, to: datetime | None) -> DashboardCounts:
-    ...
-```
+Dashboard consulta `GET /api/publish` con el Bearer original, X-Correlation-Id
+y ownerId derivado del sub validado. Verifica cada propietario y conserva la
+versión mayor por publishId. Aplica from/to a scheduleAt, pues M3 filtra por
+updatedAt. Cuenta pending como scheduled, published y failed directamente.
+Excluye publishing y cancelled. El parámetro state limita los conteos.
+La lectura directa solo entrega conteos. items, limit y offset corresponden
+a la proyección PostgreSQL.
 
-`PublicationDashboardAdapter` convierte los filtros a `from_at`/`to_at` y los
-conteos de cada bucket a `DashboardCounts`. El servicio filtra por `schedule_at`
-con límites inclusivos. Un timeout HTTP de la fuente se traduce a 504; los demás
-fallos se propagan al manejo de errores del endpoint. Sigue pendiente una fuente
-productiva `PublicationSource` con el contrato acordado de M3; no se inventa un
-endpoint de colección ni se accede directamente a su base de datos.
-
-Hasta completar ese registro, una solicitud válida devuelve 503 sin requerir JWT.
-Las pruebas unitarias y de integración cubren estados individuales y combinados,
-filtros, fechas inválidas, ausencia de publicaciones, acceso público, OpenAPI y errores de
-la fuente M3. La integración usa el agregador y el adaptador reales con una fuente
-simulada sin filtrado; no representa una conexión con el servicio M3 desplegado.
-CI ejecuta por separado las pruebas de `gateway/tests` y `dashboard-api/tests`,
-además de `integration/tests`, en pull requests y pushes a `main`, `master` o
-`develop`. Las pruebas de integración atraviesan el proxy y el servicio real
-con una fuente M3 simulada; no representan una conexión productiva con M3.
+Máximo de 50 páginas de 200 registros y 20 segundos por consulta. Si el
+historial queda incompleto devuelve 503, o 504 al agotar el tiempo. M3 no
+garantiza una instantánea entre páginas durante cambios concurrentes.
 
 ## Ejecución y observabilidad
 

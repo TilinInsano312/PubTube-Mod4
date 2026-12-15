@@ -93,22 +93,45 @@ for BUCKET in "${MINIO_BUCKET_CONTENT:-}" "${MINIO_BUCKET_THUMBNAILS:-}"; do
   echo "✓ Permisos listos para '${BUCKET}'."
 done
 
-# ── 3. Lifecycle: abortar multipart incompletos del bucket de contenido ─────
-# Las cargas resumibles abandonadas dejan partes ocupando disco. Garage soporta
-# de la API de lifecycle solo AbortIncompleteMultipartUpload y Expiration
-# (docs: reference-manual/s3-compatibility). Es una API S3, no de admin, así
-# que se firma con SigV4. PUT reemplaza la configuración: es idempotente.
+# ── 3. Lifecycle y CORS en los buckets ──────────────────────────────────────
+# Las credenciales van por stdin (-K -) para no exponerlas en la lista de
+# procesos ni en los logs.
+s3_curl() {
+  printf 'user = "%s:%s"\n' "${KEY}" "${SECRET}" \
+    | curl -sf -K - --aws-sigv4 "aws:amz:${REGION}:s3" "$@"
+}
+
+configurar_cors_bucket() {
+  [ -n "${GARAGE_CORS_ORIGIN:-}" ] || return 0
+  case "$GARAGE_CORS_ORIGIN" in
+    *[!A-Za-z0-9.:/-]*) echo "Invalid GARAGE_CORS_ORIGIN" >&2; exit 1 ;;
+  esac
+  if ! printf '%s' "$GARAGE_CORS_ORIGIN" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
+    echo "Invalid GARAGE_CORS_ORIGIN" >&2
+    exit 1
+  fi
+  BUCKET="$1"
+  echo "→ Configurando CORS de '${BUCKET}'..."
+  CORS="<CORSConfiguration><CORSRule><AllowedOrigin>${GARAGE_CORS_ORIGIN}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>"
+  CORS_MD5=$(printf '%s' "${CORS}" | md5sum | cut -d' ' -f1 | xxd -r -p | base64)
+  s3_curl -X PUT \
+    -H "Content-MD5: ${CORS_MD5}" \
+    -H "Content-Type: application/xml" \
+    --data-raw "${CORS}" \
+    "${S3}/${BUCKET}?cors" >/dev/null || {
+    echo "✗ Garage rechazó PutBucketCors en '${BUCKET}'." >&2
+    exit 1
+  }
+  echo "✓ CORS listo para '${BUCKET}'."
+}
+
+# Garage soporta de la API de lifecycle solo AbortIncompleteMultipartUpload y
+# Expiration (docs: reference-manual/s3-compatibility). Es una API S3, no de
+# admin, así que se firma con SigV4. PUT reemplaza la configuración: es idempotente.
 if [ -n "${MINIO_BUCKET_CONTENT:-}" ]; then
   echo "→ Configurando lifecycle de '${MINIO_BUCKET_CONTENT}': abortar multipart incompletos tras ${ABORT_DAYS} días..."
   LIFECYCLE="<LifecycleConfiguration><Rule><ID>abortar-multipart-incompletos</ID><Status>Enabled</Status><Filter></Filter><AbortIncompleteMultipartUpload><DaysAfterInitiation>${ABORT_DAYS}</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>"
   MD5=$(printf '%s' "${LIFECYCLE}" | md5sum | cut -d' ' -f1 | xxd -r -p | base64)
-
-  # Las credenciales van por stdin (-K -) para no exponerlas en la lista de
-  # procesos ni en los logs.
-  s3_curl() {
-    printf 'user = "%s:%s"\n' "${KEY}" "${SECRET}" \
-      | curl -sf -K - --aws-sigv4 "aws:amz:${REGION}:s3" "$@"
-  }
 
   s3_curl -X PUT \
     -H "Content-MD5: ${MD5}" \
@@ -125,6 +148,11 @@ if [ -n "${MINIO_BUCKET_CONTENT:-}" ]; then
     exit 1
   fi
   echo "✓ Lifecycle listo para '${MINIO_BUCKET_CONTENT}'."
+  configurar_cors_bucket "${MINIO_BUCKET_CONTENT}"
+fi
+
+if [ -n "${MINIO_BUCKET_THUMBNAILS:-}" ]; then
+  configurar_cors_bucket "${MINIO_BUCKET_THUMBNAILS}"
 fi
 
 echo ""

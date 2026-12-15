@@ -75,10 +75,10 @@ async def proxy_request(
             },
         )
 
-    return _response_from_upstream(upstream_response)
+    return _response_from_upstream(upstream_response, module)
 
 
-def _response_from_upstream(upstream_response: httpx.Response) -> Response:
+def _response_from_upstream(upstream_response: httpx.Response, module: UpstreamModule) -> Response:
     """Convert an HTTPX response into a safe FastAPI response.
 
     HTTPX exposes response headers both as a mapping and as raw pairs. The
@@ -96,12 +96,14 @@ def _response_from_upstream(upstream_response: httpx.Response) -> Response:
     response.raw_headers = [
         *response.raw_headers,
         *[
-            (name, value)
+            (name.lower(), value)
             for name, value in raw_headers
             if name.lower() not in hop_by_hop_headers
-            and name.lower() not in {b"date", b"server", b"content-encoding"}
+            and name.lower() not in {b"date", b"server", b"content-encoding", b"x-error-origin"}
         ],
     ]
+    if response.status_code == 401:
+        response.headers["X-Error-Origin"] = module.value
     return response
 
 

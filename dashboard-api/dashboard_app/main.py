@@ -1,5 +1,6 @@
 """Standalone FastAPI entry point for the publication dashboard."""
 
+import httpx
 import logging
 import asyncio
 from contextlib import asynccontextmanager
@@ -56,7 +57,15 @@ def create_app() -> FastAPI:
     async def readiness(request: Request):
         projection = getattr(request.app.state, "publication_projection", None)
         if projection is None:
-            return Response(status_code=503)
+            if not settings.m3_url or not (settings.jwt_secret or settings.jwt_secret_file):
+                return Response(status_code=503)
+            try:
+                async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                    health = await client.get(settings.m3_url.rstrip("/") + "/health")
+                    health.raise_for_status()
+            except httpx.HTTPError:
+                return Response(status_code=503)
+            return {"status": "ok", "source": "module3"}
         try:
             if not getattr(request.app.state, "projection_migrated", False):
                 await asyncio.to_thread(projection.migrate)

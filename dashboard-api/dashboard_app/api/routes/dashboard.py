@@ -4,6 +4,7 @@ from typing import Annotated
 from pathlib import Path
 import asyncio
 
+import httpx
 import jwt
 import psycopg
 from fastapi import APIRouter, Depends, Query, Request, Security
@@ -17,6 +18,7 @@ from ..errors import dashboard_error
 from ...services.dashboard import DashboardAggregator, PublicationDashboardAdapter
 from ...services.publication_dashboard import PublicationDashboardService
 from ...core.config import settings
+from ...services.m3_history import InvalidHistory, read_counts
 from ...projection import ProjectionNotReady, PublicationProjection
 
 
@@ -79,7 +81,7 @@ async def get_dashboard(
         )
 
     projection = getattr(request.app.state, "publication_projection", None)
-    if projection is not None:
+    if projection is not None or settings.m3_url:
         try:
             secret = Path(settings.jwt_secret_file).read_text(encoding="utf-8").strip() if settings.jwt_secret_file else settings.jwt_secret
             if not secret:
@@ -92,6 +94,21 @@ async def get_dashboard(
                                 options={"require": ["exp", "sub"] + (["iss"] if settings.jwt_issuer else []) + (["aud"] if settings.jwt_audience else [])})
             if claims.get("kind") != "user" or not isinstance(claims.get("sub"), str) or not claims["sub"].strip():
                 return dashboard_error(403, "USER_IDENTITY_REQUIRED", "A valid user identity is required")
+            if projection is None:
+                try:
+                    counts = await read_counts(
+                        settings.m3_url, request.headers["authorization"], claims["sub"],
+                        request.headers.get("x-correlation-id", ""), filters, state,
+                    )
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code in (401, 403):
+                        return dashboard_error(exc.response.status_code, "M3_AUTH_ERROR", "Publication access denied")
+                    return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Publication history unavailable")
+                except httpx.TimeoutException:
+                    return dashboard_error(504, "DASHBOARD_TIMEOUT", "Publication history timed out")
+                except (InvalidHistory, httpx.HTTPError, ValidationError):
+                    return dashboard_error(503, "DASHBOARD_UNAVAILABLE", "Publication history unavailable")
+                return DashboardResponse(data=counts)
             if isinstance(projection, PublicationProjection) and not getattr(request.app.state, "projection_migrated", False):
                 await asyncio.to_thread(projection.migrate)
                 request.app.state.projection_migrated = True

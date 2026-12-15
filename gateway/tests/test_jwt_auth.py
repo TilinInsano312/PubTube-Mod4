@@ -168,6 +168,7 @@ def test_module_routes_are_public_in_test_mode(
     path: str,
 ) -> None:
     monkeypatch.setattr(settings, "public_test_routes", True)
+    monkeypatch.setattr(settings, "environment", "local")
     test_app = FastAPI()
     test_app.add_middleware(JWTAuthenticationMiddleware)
 
@@ -203,3 +204,14 @@ def test_only_token_issuance_path_bypasses_jwt() -> None:
 
     assert client.post("/api/auth/token/extra").status_code == 401
     assert client.get("/api/auth/other").status_code == 401
+
+@pytest.mark.parametrize("environment", ["prod", "production", "staging"])
+@pytest.mark.parametrize("path", ["/api/content", "/api/events/stream", "/api/publish/health"])
+def test_public_test_flag_is_ignored_outside_local_tests(monkeypatch, environment, path):
+    monkeypatch.setattr(settings, "environment", environment)
+    monkeypatch.setattr(settings, "public_test_routes", True)
+    isolated = FastAPI()
+    isolated.add_middleware(JWTAuthenticationMiddleware)
+    response = TestClient(isolated).get(path)
+    assert response.status_code == 401
+    assert response.headers["X-Error-Origin"] == "gateway"

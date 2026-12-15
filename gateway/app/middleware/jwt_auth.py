@@ -36,8 +36,24 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         """Authenticate the request or return an HTTP 401 response."""
 
-        if (request.method == "POST" and request.url.path in PUBLIC_AUTH) or request.url.path in PUBLIC_PATHS or (
-            settings.public_test_routes and _is_module_test_path(request.url.path)
+        path = request.url.path
+        if path in PUBLIC_PATHS:
+            return await call_next(request)
+
+        response = await self._authenticate(request, call_next)
+        if path in {"/api/content", "/api/dashboard"} or path.startswith("/api/auth/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def _authenticate(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Keep the temporary module bypass confined to local and test environments."""
+        path = request.url.path
+        if request.method == "POST" and path in PUBLIC_AUTH:
+            return await call_next(request)
+        if (
+            settings.public_test_routes
+            and settings.environment in {"local", "test"}
+            and _is_module_test_path(path)
         ):
             return await call_next(request)
 
@@ -115,5 +131,5 @@ def _unauthorized_response() -> JSONResponse:
     return JSONResponse(
         status_code=401,
         content={"detail": UNAUTHORIZED_DETAIL},
-        headers={"WWW-Authenticate": "Bearer"},
+        headers={"WWW-Authenticate": "Bearer", "X-Error-Origin": "gateway"},
     )

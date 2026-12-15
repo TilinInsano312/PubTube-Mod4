@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     """Configure the dashboard without importing the Gateway."""
 
     dashboard_port: int = Field(default=8004, ge=1, le=65535, validation_alias="DASHBOARD_PORT")
+    m3_url: str = Field(default="", validation_alias="DASHBOARD_M3_URL")
     database_url: str = Field(default="", validation_alias="DASHBOARD_DATABASE_URL")
     jwt_secret: str = Field(default="", validation_alias="JWT_SECRET")
     jwt_secret_file: str = Field(default="", validation_alias="JWT_SECRET_FILE")

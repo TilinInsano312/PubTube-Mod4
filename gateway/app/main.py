@@ -50,7 +50,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Protection", "X-Correlation-Id", "Traceparent", "Last-Event-ID"],
-    expose_headers=["X-Correlation-Id"],
+    expose_headers=["X-Correlation-Id", "X-Error-Origin"],
 )
 app.include_router(api_router)
 app.include_router(metrics_router)

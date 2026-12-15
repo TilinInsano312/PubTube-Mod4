@@ -31,7 +31,13 @@ services:
       NODE_ENV: production
       PORT: "8000"
       DATABASE_URL: "postgresql://${POSTGRES_USER:?POSTGRES_USER required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@db:5432/${POSTGRES_DB:?POSTGRES_DB required}"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: "${M1_RABBITMQ_USER:?M1_RABBITMQ_USER required}"
+      RABBITMQ_PASS: "${M1_RABBITMQ_PASS:?M1_RABBITMQ_PASS required}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-pubtube.events}"
       MINIO_ENDPOINT: garage
+      MINIO_PUBLIC_URL: "${MINIO_PUBLIC_URL:-}"
       MINIO_PORT: "3900"
       MINIO_USE_SSL: "false"
       MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY required}"
@@ -46,6 +52,8 @@ services:
         condition: service_healthy
       garage-setup:
         condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:8000/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 10s
@@ -55,6 +63,7 @@ services:
     networks:
       - pubtube-network
       - module1-internal
+      - messaging-internal
 
   db:
     image: postgres:16-alpine
@@ -105,6 +114,7 @@ services:
       GARAGE_ADMIN_URL: http://garage:3903
       GARAGE_ADMIN_TOKEN: "${GARAGE_ADMIN_TOKEN:?GARAGE_ADMIN_TOKEN required}"
       GARAGE_S3_URL: http://garage:3900
+      GARAGE_CORS_ORIGIN: "${GARAGE_CORS_ORIGIN:-}"
       MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY required}"
       MINIO_SECRET_KEY: "${MINIO_SECRET_KEY:?MINIO_SECRET_KEY required}"
       GARAGE_MULTIPART_ABORT_DAYS: "${GARAGE_MULTIPART_ABORT_DAYS:-7}"
@@ -249,7 +259,7 @@ services:
       - module2-internal
 
   module3-api:
-    # La imagen de M3 aún no publica arm64; construir su rama dev en la VPS.
+    # La imagen de M3 aÃƒÂºn no publica arm64; construir su rama dev en la VPS.
     build:
       context: https://github.com/NahuelCatrileo/DPMod3-2026.git#dev
       dockerfile: Dockerfile
@@ -262,9 +272,11 @@ services:
       - ./envsModulos/envmodulo3
     environment:
       APP_ENV: prod
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
       PORT: "8000"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
-      JWT_AUDIENCE: ""
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
     secrets:
       - jwt_secret
     command:
@@ -272,8 +284,6 @@ services:
       - -c
       - |
         set -eu
-        export JWT_SECRET_KEY="$$(cat /run/secrets/jwt_secret)"
-        test -n "$${JWT_SECRET_KEY}"
         alembic upgrade head
         exec uvicorn app.main:app --host 0.0.0.0 --port "$${PORT}"
     depends_on:
@@ -370,7 +380,7 @@ services:
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
       JWT_ISSUER: "${JWT_ISSUER:-}"
       JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
-      GATEWAY_PUBLIC_TEST_ROUTES: "${GATEWAY_PUBLIC_TEST_ROUTES:-false}"
+      GATEWAY_PUBLIC_TEST_ROUTES: "false"
       EVENTS_SOURCE: "${EVENTS_SOURCE:-mock}"
       GATEWAY_TIMELINE_DATABASE_URL: "${GATEWAY_TIMELINE_DATABASE_URL:-}"
       GATEWAY_EVENT_OWNER_CONTRACT_ENABLED: "${GATEWAY_EVENT_OWNER_CONTRACT_ENABLED:-false}"
@@ -428,6 +438,7 @@ services:
       wud.trigger.include: dockercompose.local
     environment:
       DASHBOARD_PORT: "${DASHBOARD_PORT:-8004}"
+      DASHBOARD_M3_URL: "${DASHBOARD_M3_URL:-http://module3-api:8000}"
       DASHBOARD_DATABASE_URL: "${DASHBOARD_DATABASE_URL:-}"
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
@@ -531,7 +542,7 @@ services:
     privileged: true
     environment:
       # Dozzle necesita listar contenedores, leer sus logs, recibir eventos y
-      # consultar información básica del daemon. Todo lo demás queda cerrado.
+      # consultar informaciÃƒÂ³n bÃƒÂ¡sica del daemon. Todo lo demÃƒÂ¡s queda cerrado.
       CONTAINERS: "1"
       EVENTS: "1"
       INFO: "1"

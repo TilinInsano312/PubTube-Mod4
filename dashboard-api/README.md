@@ -14,7 +14,7 @@ Desde la raíz del repositorio, con el entorno `.venv` instalado:
 
 Swagger: <http://localhost:8004/docs>. Salud: `GET /api/health`.
 Métricas: `GET /metrics`. Dashboard: `GET /api/dashboard?from=2026-10-01&to=2026-10-05`.
-La consulta no requiere JWT. El Gateway la reexpone en su puerto público y
+La consulta requiere JWT de usuario. El Gateway la reexpone en su puerto público y
 aplica rate limiting.
 
 En Docker se construye con su propio Dockerfile y se conecta a la red privada
@@ -23,12 +23,9 @@ Las variables se describen en `.env.example`.
 
 ## Fuente de publicaciones
 
-La fuente productiva de M3 sigue pendiente del contrato acordado entre equipos.
-Se integra implementando `PublicationSource` y registrando
-`PublicationDashboardService(source)` en `app.state.dashboard_aggregator` de
-esta aplicación. Sin ese registro, una consulta válida responde 503. No se
-devuelven datos simulados ni se interpreta la falta de integración como cero
-publicaciones. Los filtros inválidos responden 422 antes de consultar la fuente.
+Configurar `DASHBOARD_M3_URL` con el origen interno de M3 y compartir la
+configuración JWT. Véase el [contrato de consulta](../docs/dashboard-api.md).
+La proyección PostgreSQL tiene prioridad si se define `DASHBOARD_DATABASE_URL`.
 
 ## Pruebas
 

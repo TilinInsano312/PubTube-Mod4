@@ -109,6 +109,7 @@ services:
       dockerfile: Dockerfile
     environment:
       DASHBOARD_PORT: "${DASHBOARD_PORT:-8004}"
+      DASHBOARD_M3_URL: "${DASHBOARD_M3_URL:-}"
       DASHBOARD_DATABASE_URL: "${DASHBOARD_DATABASE_URL:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"

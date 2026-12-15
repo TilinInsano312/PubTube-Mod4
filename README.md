@@ -5,18 +5,14 @@
 El backend del dashboard vive en [`dashboard-api/`](dashboard-api/README.md),
 como servicio FastAPI independiente. El Gateway reenvía `GET /api/dashboard`
 a ese servicio mediante `DASHBOARD_URL`, conservando filtros, errores y trazabilidad.
-Esta ruta es pública y no valida JWT; mantiene rate limiting. Las demás rutas
-conservan sus reglas de autenticación.
-
-Consulta el [contrato y la integración pendiente con M3](docs/dashboard-api.md).
-Sin una fuente de publicaciones registrada, devuelve 503; eso no equivale a un
-dashboard vacío.
+Requiere JWT de usuario. Consulta el [contrato de M3](docs/dashboard-api.md)
+y la [verificación de integración](docs/revision-backend.md).
 
 ## Ejecutar y verificar el backend en local
 
 Con Docker Desktop iniciado, ejecutar `docker compose up --build -d`.
 Swagger del Gateway está en <http://localhost:8000/docs>, su salud en
-<http://localhost:8000/api/health> y la consulta pública del dashboard en
+<http://localhost:8000/api/health> y la consulta autenticada del dashboard en
 <http://localhost:8000/api/dashboard>. El servicio `dashboard-api` usa el puerto
 interno 8004 y no publica un puerto en el host. Este Compose local levanta los
 backends del módulo D y observabilidad; M1/M2/M3 se integran mediante sus URLs.
@@ -69,7 +65,7 @@ instalación y los pasos pendientes para M1/M2/M3 están en
 
 M1, M2 y M3 están definidos en el Compose de producción con bases de datos y broker privados. Antes del primer arranque hay que configurar los entornos privados en la VPS, ejecutar la migración Drizzle de M1 y luego levantar el stack. M3 se construye en la VPS porque su imagen pública aún carece de arm64. Los comandos, la topología y las rutas públicas están en [`docs/module-integration.md`](docs/module-integration.md). La plantilla de smoke test es [`examples/module-gateway-ci.yml`](examples/module-gateway-ci.yml).
 
-El Compose de producción valida JWT en `/api/content/...`, `/api/events/...` y `/api/publish/...` por defecto. M3 entrega tokens en `POST /api/auth/token` mediante credenciales de cliente registradas en `AUTH_CLIENTS`. Para pruebas temporales del Gateway se puede activar `GATEWAY_PUBLIC_TEST_ROUTES=true`; M3 seguirá validando JWT en sus rutas de publicación. Al terminar, poner esa variable en `false` en el `.env` de la VPS y recrear el Gateway.
+El Compose de producción valida JWT en `/api/content/...`, `/api/events/...` y `/api/publish/...` por defecto. M3 entrega tokens en `POST /api/auth/token` mediante credenciales de cliente registradas en `AUTH_CLIENTS`. El Compose de producción fija `GATEWAY_PUBLIC_TEST_ROUTES=false`. El modo de pruebas solo funciona en entornos local y test.
 
 Para que M1, M2 y M3 consulten los logs de sus APIs y del Gateway en la VPS hay un visor Dozzle con cuentas filtradas por módulo. La configuración y el procedimiento de alta están en [`docs/log-access.md`](docs/log-access.md).
 

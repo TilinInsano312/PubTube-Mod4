@@ -42,6 +42,7 @@ def test_user_auth_proxy_preserves_payload_and_session_headers(routing_client, a
     }
     response = client.post(f"/api/auth/{action}?failure=cookies", headers=headers, content=b'{"email":"test@example.com"}')
     assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
     assert len(response.headers.get_list("set-cookie")) == 2
     upstream = observed[-1]
     assert upstream.url.path == f"/api/auth/{action}"
@@ -74,6 +75,8 @@ def routing_client(
     async def handler(request: httpx.Request) -> httpx.Response:
         await request.aread()
         observed.append(request)
+        if request.url.params.get("failure") == "unauthorized":
+            return httpx.Response(401, json={"detail": "catalog denied"}, request=request)
         if request.url.params.get("failure") == "connect":
             raise httpx.ConnectError("module unavailable", request=request)
         if request.url.params.get("failure") == "timeout":
@@ -472,3 +475,35 @@ def test_init_requires_session_then_reports_transport_failure(routing_client, mo
     assert len(observed) == 1
     assert records == [{"upstreamService": "module1", "errorType": "ConnectError",
                         "errorCode": "UPSTREAM_UNAVAILABLE"}]
+
+
+@pytest.mark.parametrize("path, source", [("/api/content", "module1"), ("/api/dashboard", "dashboard")])
+def test_m3_user_session_and_error_origin(routing_client, monkeypatch, path, source):
+    """Distinguish local rejection from a downstream 401 without changing the body."""
+    client, observed = routing_client
+    monkeypatch.setattr(settings, "dashboard_url", "http://dashboard.test")
+    monkeypatch.setattr(settings, "jwt_issuer", "m3")
+    monkeypatch.setattr(settings, "jwt_audience", "pubtube")
+    monkeypatch.setattr(settings, "public_test_routes", False)
+    claims = dict(sub="user-1", role="user", kind="user", iss="m3", aud="pubtube",
+                  exp=datetime.now(timezone.utc) + timedelta(minutes=5))
+
+    def bearer(**overrides):
+        return "Bearer " + jwt.encode({**claims, **overrides}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+    for auth in ("", bearer(aud="other"), bearer(iss="other"), bearer(exp=1)):
+        denied = client.get(path, headers={"Authorization": auth})
+        assert denied.status_code == 401
+        assert denied.headers["X-Error-Origin"] == "gateway"
+    assert not observed
+    headers = {"Authorization": bearer(), "X-Correlation-Id": "session-test"}
+    accepted = client.get(path, headers=headers)
+    assert accepted.status_code == 200
+    assert accepted.headers["Cache-Control"] == "no-store"
+    assert observed[-1].url.path == path
+    for name, value in headers.items():
+        assert observed[-1].headers[name] == value
+    denied = client.get(path + "?failure=unauthorized", headers=headers)
+    assert denied.status_code == 401
+    assert denied.headers["X-Error-Origin"] == source
+    assert denied.json() == {"detail": "catalog denied"}

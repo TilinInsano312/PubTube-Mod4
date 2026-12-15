@@ -65,4 +65,4 @@ async def get_dashboard(
         return standard_error(504, "DASHBOARD_TIMEOUT", "Dashboard request timed out")
     except (UpstreamError, ValueError):
         return standard_error(503, "DASHBOARD_UNAVAILABLE", "Dashboard service is not available")
-    return _response_from_upstream(response)
+    return _response_from_upstream(response, UpstreamModule.DASHBOARD)

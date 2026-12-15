@@ -115,6 +115,8 @@ jobs:
           MINIO_SECRET_KEY: ci_secret_key_placeholder
           GARAGE_RPC_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           GARAGE_ADMIN_TOKEN: ci_admin_token
+          M1_RABBITMQ_USER: ci_m1_user
+          M1_RABBITMQ_PASS: ci_only_placeholder
           M3_POSTGRES_USER: ci_m3_user
           M3_POSTGRES_PASSWORD: ci_m3_password
           M3_POSTGRES_DB: ci_m3_db

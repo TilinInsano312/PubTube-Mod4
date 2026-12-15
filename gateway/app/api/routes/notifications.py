@@ -168,4 +168,4 @@ async def _forward(request: Request, upstream: UpstreamService, path: str, param
         )
     except (UpstreamError, ValueError):
         return standard_error(503, "NOTIFICATIONS_UNAVAILABLE", "Notifications are temporarily unavailable")
-    return _response_from_upstream(response)
+    return _response_from_upstream(response, UpstreamModule.NOTIFICATIONS)

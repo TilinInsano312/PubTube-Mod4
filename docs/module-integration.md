@@ -35,11 +35,11 @@ No configuren `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOST
 - M3 emite JWT mediante `POST /api/auth/token`, que el Gateway publica sin JWT previo. Recibe un formulario `grant_type=client_credentials` y `client_id`/`client_secret` en el formulario o por HTTP Basic. Devuelve `access_token`, `token_type` y `expires_in`. Los clientes deben estar registrados en `AUTH_CLIENTS` de M3.
 - Todos: `GET /health` devuelve 2xx y la API propaga `X-Correlation-Id`.
 
-En producción el Gateway usa `http://module1-api:8000`, `http://module2-api:8002` y `http://module3-api:8000`. Los módulos no publican puertos al host. El Gateway conserva la validación JWT para las rutas protegidas; el acceso temporal de pruebas de M1, M2 y M3 se controla con `GATEWAY_PUBLIC_TEST_ROUTES`.
+En producción el Gateway usa `http://module1-api:8000`, `http://module2-api:8002` y `http://module3-api:8000`. Los módulos no publican puertos al host. El Compose de producción fija `GATEWAY_PUBLIC_TEST_ROUTES=false` incluso si el entorno indica lo contrario.
 
 ### Autenticación y pruebas temporales
 
-La configuración de producción protege por defecto las rutas bajo `/api/content`, `/api/events` y `/api/publish`. Solo para pruebas temporales se puede poner `GATEWAY_PUBLIC_TEST_ROUTES=true` en `/opt/pubtube-mod4/.env` y recrear el Gateway. M3 sigue exigiendo JWT en `/api/publish/*`, aunque se habilite ese modo. Para finalizar la prueba, poner la variable en `false` y recrear el Gateway. `/api/auth/token` permanece público para que los clientes obtengan un token.
+El modo de pruebas solo funciona con `GATEWAY_ENVIRONMENT=local` o `test` y activación explícita. Usarlo únicamente con datos desechables. En producción usar JWT para las rutas de los módulos y consultar la salud pública del Gateway sin credenciales.
 
 ```sh
 curl -fsS http://localhost:8000/api/health
@@ -65,15 +65,14 @@ lo conecta a la misma red privada y WUD vigila su digest de forma independiente.
 El puerto `DASHBOARD_PORT` (8004 por defecto) no se publica en el host; el
 Gateway usa `DASHBOARD_URL=http://dashboard-api:<puerto>`.
 
-`GET /api/dashboard` es público y mantiene rate limiting, independientemente
-de `GATEWAY_PUBLIC_TEST_ROUTES`. M1/M2/M3 conservan sus reglas existentes. El
-Dashboard no monta secretos JWT. Una consulta válida devuelve 503 mientras
-no se registre una fuente de publicaciones de M3 según el contrato acordado.
+`GET /api/dashboard` requiere JWT de usuario y mantiene rate limiting.
+Dashboard monta el secreto compartido y consulta M3 con el token del usuario
+cuando no se ha configurado la proyección PostgreSQL.
 El contrato y los pasos de integración están en [dashboard-api.md](dashboard-api.md).
 
 ## VPS
 
-Instalar [docker-compose.prod.yml](../docker-compose.prod.yml) en `/opt/pubtube-mod4` junto con los archivos de observabilidad. Crear `/opt/pubtube-mod4/secrets/jwt_secret` con `openssl rand -hex 32` y `/opt/pubtube-mod4/secrets/wud_admin_password` con un valor aleatorio; darles permisos restringidos antes del primer arranque. El Gateway lee `/run/secrets/jwt_secret` mediante `JWT_SECRET_FILE` y M3 carga ese mismo secreto como `JWT_SECRET_KEY` al arrancar. WUD usa el segundo archivo para crear su administrador inicial. `secrets/` está ignorado por Git.
+Instalar [docker-compose.prod.yml](../docker-compose.prod.yml) en `/opt/pubtube-mod4` junto con los archivos de observabilidad. Crear `/opt/pubtube-mod4/secrets/jwt_secret` con `openssl rand -hex 32` y `/opt/pubtube-mod4/secrets/wud_admin_password` con un valor aleatorio; darles permisos restringidos antes del primer arranque. El Gateway lee `/run/secrets/jwt_secret` mediante `JWT_SECRET_FILE` y M3 usa el mismo archivo mediante `JWT_SECRET_FILE`. WUD usa el segundo archivo para crear su administrador inicial. `secrets/` está ignorado por Git.
 
 WUD monta `/opt/pubtube-mod4` en la misma ruta para que el trigger de Compose encuentre el archivo Compose, los archivos de observabilidad y los secretos cuando recrea los servicios. Tiene acceso al socket Docker; solo el administrador de la VPS debe poder modificar ese Compose. `wud.watch.digest=true` permite detectar cambios del tag fijo `develop`.
 
@@ -119,13 +118,11 @@ docker compose -f docker-compose.prod.yml exec gateway python -c "import urllib.
 ```
 
 `module2-event-store` declara la topología de RabbitMQ al iniciar y mantiene el
-consumidor que persiste eventos. La ruta pública `/api/events/health` y las
-consultas `/api/events/{correlation_id}` quedan disponibles sin JWT mientras
-`GATEWAY_PUBLIC_TEST_ROUTES=true`.
+consumidor que persiste eventos. En producción `/api/events/health` requiere JWT. El historial por correlación permanece cerrado hasta verificar la propiedad de los eventos.
 
 ### Configuración de M3
 
-Crear `/opt/pubtube-mod4/envsModulos/envmodulo3` en la VPS con los valores privados de M3. El archivo real está ignorado por Git y debe tener permisos `600`. Añadir `M3_POSTGRES_USER`, `M3_POSTGRES_PASSWORD` y `M3_POSTGRES_DB` a `/opt/pubtube-mod4/.env`; deben coincidir con `POSTGRES_*` y con las credenciales de `DATABASE_URL` del archivo de M3. La URL debe usar el host `postgres:5432`, alias privado de `module3-db`. Configurar `AUTH_CLIENTS` en ese archivo con clientes generados por `scripts/generar_cliente.py` de M3. Compose carga `JWT_SECRET_KEY` desde `secrets/jwt_secret` en el arranque de M3, por lo que no se necesita duplicar la clave en `envmodulo3`. `JWT_AUDIENCE` se fija vacío para que los tokens funcionen con el Gateway; `JWT_ALGORITHM` se comparte entre ambos servicios.
+Crear `/opt/pubtube-mod4/envsModulos/envmodulo3` en la VPS con los valores privados de M3. El archivo real está ignorado por Git y debe tener permisos `600`. Añadir `M3_POSTGRES_USER`, `M3_POSTGRES_PASSWORD` y `M3_POSTGRES_DB` a `/opt/pubtube-mod4/.env`; deben coincidir con `POSTGRES_*` y con las credenciales de `DATABASE_URL` del archivo de M3. La URL debe usar el host `postgres:5432`, alias privado de `module3-db`. Configurar `AUTH_CLIENTS` en ese archivo con clientes generados por `scripts/generar_cliente.py` de M3. Compose configura `JWT_SECRET_FILE=/run/secrets/jwt_secret` en M3, por lo que no se necesita duplicar la clave en `envmodulo3`. `JWT_AUDIENCE`, `JWT_ISSUER` y `JWT_ALGORITHM` se comparten entre M3 y M4 desde el entorno de Compose. Definir los dos primeros en el .env del proyecto si se requieren. Por defecto ambos quedan vacíos. Al cambiarlos hay que renovar los tokens anteriores.
 
 El entorno recibido está en `PUBLISHER_MODE=mock` y `EVENT_TRANSPORT=log`: la programación y el scheduler funcionan, pero no publica en YouTube ni entrega eventos a RabbitMQ. Compose fuerza `APP_ENV=prod` al arrancar M3. Las rutas OAuth necesitan un dominio público, credenciales de Google y rutas expuestas por el Gateway antes de habilitar `PUBLISHER_MODE=youtube`.
 
@@ -177,3 +174,19 @@ la configuración y los digests anteriores compatibles con el esquema, sin
 eliminar volúmenes. La vigilancia por digest de ambos servicios es optativa
 (`GATEWAY_WUD_WATCH=true` y `NOTIFICATIONS_WUD_WATCH=true` por separado),
 requiere recrearlos y no sincroniza el Compose.
+
+
+## Compatibilidad con M1 y M3 del 15 de diciembre
+
+- Reconstruir module3-api desde dev (a621983 o posterior) antes de pasar a JWT_SECRET_FILE. Confirmar lectura por el usuario del contenedor, clave de al menos 32 bytes y AUTH_COOKIE_SECURE=true. Al revertir a M3 anterior restaurar también su Compose.
+- Para M1 develop desde 469ad28, definir MINIO_PUBLIC_URL con el origen HTTPS de la API S3 accesible desde el navegador. El proxy de almacenamiento debe conservar Host, ruta y consulta firmada. El Compose no publica Garage al exterior. Sin esta variable M1 utiliza la dirección interna.
+- GARAGE_CORS_ORIGIN acepta un origen de UI sin ruta ni barra final. Al reconstruir y ejecutar garage-setup, reemplaza las reglas CORS de ambos buckets para GET, HEAD y PUT y expone ETag. Guardar las reglas previas antes de aplicarlo. Dejar vacío conserva la configuración existente, incluso al revertir. Restaurar explícitamente las reglas anteriores si corresponde.
+
+### Requisito de arranque de M1
+
+Antes de ejecutar Compose de producción, definir M1_RABBITMQ_USER y
+M1_RABBITMQ_PASS en el .env privado de M4. Deben corresponder a una cuenta
+ya habilitada en rabbitmq para el vhost / con permisos para declarar y publicar
+en RABBITMQ_EXCHANGE (por defecto pubtube.events). Compose no crea esa cuenta.
+M1 se conecta por messaging-internal al puerto 5672 sin recibir el archivo
+de entorno de M2. Verificar que /health de M1 devuelve rabbitmq igual a up.
