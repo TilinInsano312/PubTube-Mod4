@@ -1,10 +1,10 @@
 # Actualización DEV de M4 a d6c21ef
 
-Estado al 16 de diciembre de 2026 · Preparada y validada localmente. Despliegue pendiente de acceso SSH.
+Estado al 16 de diciembre de 2026 · Desplegada en DEV. Integración parcial.
 
 ## Evidencia
 
-El OpenAPI de DEV incluye GET /api/events/stream y GET /api/dashboard, pero falta GET /api/notifications/stream. Con sesión se observó 404 para esta última ruta, 503 para actividad y 503 «Dashboard aggregation is not available». La revisión exacta de los contenedores requiere leer sus etiquetas OCI en la VPS. La última [intervención documentada](../../docs/reportes/sprint-review/11_VALIDACION_POST_DESPLIEGUE.md) dejó imágenes fijas de eb2648b.
+Antes del cambio, el OpenAPI de DEV incluía GET /api/events/stream y GET /api/dashboard, pero faltaba GET /api/notifications/stream. Con sesión se observó 404 para esta última ruta, 503 para actividad y 503 «Dashboard aggregation is not available». Las etiquetas OCI de los tres contenedores confirmaron eb2648b. La última [intervención documentada](../../docs/reportes/sprint-review/11_VALIDACION_POST_DESPLIEGUE.md) dejó imágenes fijas de eb2648b.
 
 El archivo docker-compose.m4-d6c21ef.override.yml fija los índices de la [CI de develop](https://github.com/TilinInsano312/PubTube-Mod4/actions/runs/49453262047). Se verificaron amd64 y arm64 en GHCR. Con variables de prueba, el modelo Compose solo cambia gateway, dashboard-api y notifications-service. El dashboard usa el historial de M3 y el JWT del usuario. Notificaciones habilita SSE y conserva la configuración del consumidor del Compose base.
 
@@ -19,3 +19,16 @@ El archivo docker-compose.m4-d6c21ef.override.yml fija los índices de la [CI de
 ## Reversión
 
 Ante fallos, restaurar los archivos privados y las imágenes anteriores de los servicios afectados en orden inverso con --no-deps. Volver a verificar salud y sesión. Conservar los volúmenes y la migración aditiva. No sobrescribir datos nuevos con una copia anterior.
+
+## Resultado en DEV · 16 de diciembre de 2026
+
+A las 18:22 UTC se aplicó el override en /opt/pubtube-mod4 sobre docker-compose.prod.yml. El respaldo privado backups/m4-rollout-20261216-182151-d6c21ef contiene los archivos anteriores, los IDs de contenedor y el dump de M4 con índice legible por pg_restore. La comparación de IDs confirmó que únicamente se recrearon dashboard-api, notifications-service y gateway. Los tres pasaron sus healthchecks, con cero reinicios y revisión OCI d6c21ef70f01e6426c35b0071a9b911fe4523ad4. Se verificó la migración 002_notification_stream.sql.
+
+- PASS Registro 201, login 200, perfil propio 200 y logout 204 desde Chrome. Historial de notificaciones 200 y SSE 200 text/event-stream con heartbeat. No se publicó contenido ni se comprobó entrega de eventos de negocio.
+- PASS Salud de M1, M2, M3, dashboard y notificaciones desde Gateway. El dashboard alcanza M3 por la red interna y puede leer el archivo JWT.
+- FAIL Dashboard 503 Publication history unavailable. El OpenAPI interno de M3 desplegado no incluye GET /api/publish. Requiere actualizar M3 y comprobar el contrato por usuario.
+- FAIL Biblioteca 500. PostgreSQL de M1 registró ausencia de videos.thumbnail_url y outbox_events. Tampoco figura metadata_versions en el esquema activo. Requiere migración de M1 que preserve los datos.
+- FAIL Actividad e historial por correlación 503. Falta acreditar propiedad de los eventos desde los emisores y aplicar el contrato en M2 y M4. Mantener el aislamiento hasta verificarlo.
+- FAIL Persistencia en Chrome por HTTP. La cookie Secure no se guarda y refresh devuelve 401. Pendiente origen HTTPS para UI y proxy, build con origen compatible y transporte protegido entre VPS.
+
+Para revertir, usar docker-compose.prod.yml y docker-compose.m4-eb2648b.override.yml respaldados, sin retirar volúmenes. El override anterior no debe combinarse con el nuevo.
