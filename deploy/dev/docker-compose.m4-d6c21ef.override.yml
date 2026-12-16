@@ -1,0 +1,42 @@
+# DEV rollout overlay for M4 only. Keep the active base file and secrets on the VPS.
+# GHCR indexes from develop d6c21ef, Actions run 49453262047.
+services:
+  dashboard-api:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:d419e80de42ee3063f30067c1a7b3021e042ba41dd140203ea03b2575eba5593
+    restart: unless-stopped
+    labels:
+      wud.watch: "false"
+    environment:
+      DASHBOARD_PORT: "8004"
+      DASHBOARD_M3_URL: "${DASHBOARD_M3_URL:-http://module3-api:8000}"
+      DASHBOARD_DATABASE_URL: ""
+      DASHBOARD_ENVIRONMENT: "${GATEWAY_ENVIRONMENT:-local}"
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
+      JWT_ISSUER: "${JWT_ISSUER:-}"
+      JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
+    secrets:
+      - jwt_secret
+    networks:
+      - pubtube-network
+      - module4-internal
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+  notifications-service:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:041665d216363551aa9413b20852ae9af1e7fef37170c157d8ec13111b69b0ff
+    labels:
+      wud.watch: "false"
+    environment:
+      NOTIFICATIONS_STREAM_ENABLED: "true"
+  gateway:
+    image: ghcr.io/tilininsano312/pubtube-mod4@sha256:c2b14a483019b45e413dfdf8f91f827d0bfe87c51e9c22a6bc21ed1c22fc2b61
+    labels:
+      wud.watch: "false"
+    environment:
+      DASHBOARD_URL: "http://dashboard-api:8004"
+      GATEWAY_PUBLIC_TEST_ROUTES: "false"
+      NOTIFICATIONS_URL: "http://notifications-service:8005"
