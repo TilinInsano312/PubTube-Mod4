@@ -1,0 +1,31 @@
+# Docker Compose 2.24.4+. Apply after the M4 DEV overlay.
+services:
+  gateway:
+    ports: !reset []
+    networks:
+      - ingress-m4
+    environment:
+      TRUSTED_PROXY_IPS: "172.30.43.2"
+  gateway-tls:
+    image: nginx@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+      - "443:443"
+    networks:
+      ingress-m4:
+        ipv4_address: 172.30.43.2
+    volumes:
+      - /opt/pubtube-tls/gateway.conf:/etc/nginx/nginx.conf:ro
+      - /opt/pubtube-tls/identity:/etc/pubtube/tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+networks:
+  ingress-m4:
+    ipam:
+      config:
+        - subnet: 172.30.43.0/29
