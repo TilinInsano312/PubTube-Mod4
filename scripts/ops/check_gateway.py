@@ -8,6 +8,8 @@ from urllib.request import ProxyHandler, build_opener
 
 REQUIRED = (
     ("/api/content/init", "post"),
+    ("/api/dashboard", "get"),
+    ("/api/events/stream", "get"),
     ("/api/notifications/stream", "get"),
 )
 
@@ -31,17 +33,26 @@ def check_routes(open_url, base, required):
 def check(open_url, env):
     base = "http://127.0.0.1:" + env.get("GATEWAY_PORT", "8000")
     ok = check_routes(open_url, base, REQUIRED)
-    for key in ("MODULE1_URL", "NOTIFICATIONS_URL"):
+    dependencies = {
+        "MODULE1_URL": "/health",
+        "MODULE2_URL": "/health",
+        "MODULE3_URL": "/health",
+        "DASHBOARD_URL": "/api/health",
+        "NOTIFICATIONS_URL": "/health",
+    }
+    for key, path in dependencies.items():
         origin = env.get(key, "").rstrip("/")
         if not origin:
             print("FAIL", key, "missing in container environment")
             ok = False
             continue
         try:
-            with open_url(origin + "/health", timeout=5) as response:
+            with open_url(origin + path, timeout=5) as response:
                 if response.status != 200:
                     raise ValueError("unexpected status")
-            print("PASS", key, "/health")
+            print("PASS", key, path)
+            if key == "MODULE3_URL":
+                ok &= check_routes(open_url, origin, (("/api/publish", "get"),))
             if key == "NOTIFICATIONS_URL":
                 ok &= check_routes(open_url, origin, (("/notifications/stream", "get"),))
         except HTTPError as exc:
