@@ -166,7 +166,7 @@ def registry(module, tag, sha):
     index, index_digest = request(f"manifests/{tag}")
     if index.get("schemaVersion") != 2 or index.get("mediaType") not in INDEX_TYPES:
         raise RuntimeError("Expected a multiarch index")
-    configs = {}
+    platforms = {}
     for arch in ARCHES:
         matches = [item for item in index["manifests"]
                    if item.get("platform", {}).get("os") == "linux"
@@ -176,7 +176,8 @@ def registry(module, tag, sha):
         child = matches[0]
         manifest, _ = request(f"manifests/{child['digest']}", child)
         if (manifest.get("schemaVersion") != 2 or not manifest.get("layers")
-                or manifest.get("mediaType") not in MANIFEST_TYPES):
+                or manifest.get("mediaType") not in MANIFEST_TYPES
+                or manifest["mediaType"] != child.get("mediaType")):
             raise RuntimeError(f"Invalid linux/{arch} image manifest")
         config = manifest["config"]
         if not DIGEST.fullmatch(config["digest"]):
@@ -187,8 +188,13 @@ def registry(module, tag, sha):
                 or labels.get(REVISION) != sha
                 or labels.get(SOURCE, "").lower() != f"https://github.com/{repo}"):
             raise RuntimeError(f"OCI source/revision or architecture differs from CI for linux/{arch}")
-        configs[arch] = config["digest"]
-    return f"{module.image}@{index_digest}", configs
+        layers = image.get("rootfs", {}).get("diff_ids", [])
+        if len(layers) != len(manifest["layers"]) or not all(DIGEST.fullmatch(layer) for layer in layers):
+            raise RuntimeError(f"Invalid rootfs metadata for linux/{arch}")
+        platforms[arch] = {"config": config["digest"], "manifest": child["digest"],
+                           "arch": arch, "layers": layers, "labels": labels,
+                           "manifest_size": child["size"], "manifest_type": child["mediaType"]}
+    return f"{module.image}@{index_digest}", platforms
 
 
 def schema(module, sha):
@@ -244,6 +250,45 @@ def container(name):
 
 def local_image(ref):
     return json.loads(run("docker", "image", "inspect", ref))[0]
+
+
+def manifest_digest(info):
+    return (info.get("ImageManifestDescriptor") or {}).get("digest")
+
+
+def matches_running(info, expected):
+    if isinstance(expected, str):  # Journal written before platform identities were recorded.
+        return info["Image"] == expected
+    descriptor = info.get("ImageManifestDescriptor") or {}
+    if descriptor.get("digest"):
+        if descriptor["digest"] != expected.get("manifest") or info["Image"] not in (
+                expected["id"], expected.get("config")):
+            return False
+        platform = descriptor.get("platform") or {}
+        if platform and "arch" in expected and (
+                platform.get("os"), platform.get("architecture")) != ("linux", expected["arch"]):
+            return False
+        for key, field in (("size", "manifest_size"), ("mediaType", "manifest_type")):
+            if key in descriptor and field in expected and descriptor[key] != expected[field]:
+                return False
+        return True
+    # A config ID proves the platform on the classic store without a container descriptor.
+    if "config" in expected:
+        return info["Image"] == expected["config"]
+    return not expected.get("manifest") and info["Image"] == expected["id"]
+
+
+def matches_local(ref, image, expected):
+    if isinstance(expected, str):
+        return image["Id"] == expected
+    if image["Id"] != expected["id"]:
+        return False
+    if "config" not in expected:
+        return True
+    return (ref in image.get("RepoDigests", [])
+            and image["Os"] == "linux" and image["Architecture"] == expected["arch"]
+            and image.get("RootFS", {}).get("Layers") == expected["layers"]
+            and (image["Config"].get("Labels") or {}) == expected["labels"])
 
 
 def gateway_probe(route):
@@ -307,7 +352,7 @@ def compose_args():
 
 def apply(module, services, ids):
     for name, spec in services.items():
-        if local_image(spec["image"])["Id"] != ids[name]:
+        if not matches_local(spec["image"], local_image(spec["image"]), ids[name]):
             raise RuntimeError(f"Local image unavailable or changed for {name}")
     atomic(STATE / "images.json", {"services": {**active(), **services}})
     compose = compose_args()
@@ -317,7 +362,7 @@ def apply(module, services, ids):
         run(*compose, "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait",
             "--wait-timeout", "120", *group, timeout=165)
     for name in module.services:
-        if container(name)["Image"] != ids[name]:
+        if not matches_running(container(name), ids[name]):
             raise RuntimeError(f"Unexpected running image ID for {name}")
     check(module, services)
 
@@ -357,8 +402,15 @@ def recover(module):
         if sha:
             for name in module.services:
                 existing = run("docker", "ps", "-aq", "--filter", f"name=^/pubtube-mod4-{name}-1$")
-                if existing and container(name)["Image"] not in (ids[name], record["target_ids"][name]):
-                    raise RuntimeError(f"Refusing to overwrite an unexpected image during recovery for {name}")
+                if existing:
+                    info = container(name)
+                    target = record["target_ids"][name]
+                    # A wrong platform from the staged index is still ours to revert.
+                    staged_ref = record.get("target", {}).get(name, {}).get("image")
+                    staged_index = (staged_ref and info["Config"]["Image"] == staged_ref
+                                    and info["Image"] == staged_ref.partition("@")[2])
+                    if not (staged_index or matches_running(info, ids[name]) or matches_running(info, target)):
+                        raise RuntimeError(f"Refusing to overwrite an unexpected image during recovery for {name}")
             atomic(module.state / "failed.json", sha)
         print(f"{module.name}: restoring previous images", flush=True)
         apply(module, previous, ids)
@@ -369,14 +421,14 @@ def recover(module):
 def deploy(module, sha, previous, target, target_ids, previous_ids):
     backup(module)
     current_candidate(module, sha)
-    if any(container(name)["Image"] != previous_ids[name] for name in module.services):
+    if any(not matches_running(container(name), previous_ids[name]) for name in module.services):
         raise RuntimeError("Running images changed during staging")
     transaction = time.time_ns()
     # Persist the recovery intent before changing the shared Compose override.
     atomic(module.state / "previous.json", {"services": previous, "ids": previous_ids})
     pending = module.state / "pending.json"
     atomic(pending, {"sha": sha, "transaction": transaction, "services": previous, "ids": previous_ids,
-                     "target_ids": target_ids})
+                     "target_ids": target_ids, "target": target})
     try:
         apply(module, target, target_ids)
     except Exception:
@@ -421,7 +473,8 @@ def rollout(module, approval, readonly):
         raise RuntimeError("Revision quarantined after failed deployment")
     running = {name: container(name) for name in module.services}
     previous = {name: {"image": info["Config"]["Image"]} for name, info in running.items()}
-    previous_ids = {name: info["Image"] for name, info in running.items()}
+    previous_ids = {name: {"id": info["Image"], "manifest": manifest_digest(info)}
+                    for name, info in running.items()}
     saved = active()
     if any(name in saved and saved[name] != spec for name, spec in previous.items()):
         raise RuntimeError("Unexpected deployment drift")
@@ -450,16 +503,19 @@ def rollout(module, approval, readonly):
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(host_arch, host_arch)
     if arch not in ARCHES:
         raise RuntimeError("Unsupported Docker host architecture")
-    for ref, configs in publications.values():
+    verified = {}
+    for ref, platforms in publications.values():
         run("docker", "pull", "--platform", f"linux/{arch}", "-q", ref, timeout=240)
         image = local_image(ref)
-        if (image["Id"] != configs[arch] or ref not in image["RepoDigests"]
-                or image["Os"] != "linux" or image["Architecture"] != arch
-                or (image["Config"].get("Labels") or {}).get(REVISION) != sha):
+        platform = platforms[arch]
+        identity = {**platform, "id": image["Id"]}
+        if (image["Id"] not in (ref.partition("@")[2], platform["config"])
+                or not matches_local(ref, image, identity)):
             raise RuntimeError("Pulled image does not match the verified registry image")
+        verified[ref] = identity
     for name, spec in previous.items():
         ref = spec["image"]
-        image_id = previous_ids[name]
+        image_id = previous_ids[name]["id"]
         if not DIGEST.fullmatch(ref.partition("@")[2]):
             if not DIGEST.fullmatch(image_id):
                 raise RuntimeError(f"Invalid rollback image ID for {name}")
@@ -469,7 +525,7 @@ def rollout(module, approval, readonly):
         if local_image(ref)["Id"] != image_id:
             raise RuntimeError(f"Rollback image must match the running container for {name}")
     target = {name: {"image": publications[tag][0]} for name, tag in module.tags.items()}
-    target_ids = {name: publications[tag][1][arch] for name, tag in module.tags.items()}
+    target_ids = {name: verified[spec["image"]] for name, spec in target.items()}
     deploy(module, sha, previous, target, target_ids, previous_ids)
 
 

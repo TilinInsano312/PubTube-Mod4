@@ -9,9 +9,9 @@ El timer `pubtube-m4-deploy.timer` conserva su frecuencia y ejecuta el mismo des
 | M3 | [`NahuelCatrileo/DPMod3-2026`, `dev`, `ci.yml`](https://github.com/NahuelCatrileo/DPMod3-2026/blob/dev/.github/workflows/ci.yml) | `ghcr.io/nahuelcatrileo/dpmod3-2026:sha-<SHA>` | `module3-api` |
 | M4 | [`TilinInsano312/PubTube-Mod4`, `develop`, `ci.yml`](https://github.com/TilinInsano312/PubTube-Mod4/blob/develop/.github/workflows/ci.yml) | `ghcr.io/tilininsano312/pubtube-mod4:{dashboard-develop,notifications-develop,develop}` | `dashboard-api`, `notifications-service`, `gateway` |
 
-M4 conserva la exigencia de un CI exitoso para la punta de `develop`. Para los otros módulos se toma la ejecución exitosa más reciente del workflow de push correspondiente y se exige que su SHA pertenezca al historial de la rama. Se compara también con las revisiones OCI en ejecución y con el último despliegue registrado para bloquear retrocesos y ramas divergentes. El proceso verifica el índice, los manifests y las configuraciones de AMD64 y ARM64 antes del primer `docker pull`. Exige el SHA completo y el repositorio en las etiquetas OCI, vuelve a verificar la imagen nativa tras el pull, y aplica el digest del índice en Compose. Una etiqueta que cambió hacia otro SHA, una publicación parcial o un fallo de CI dejan el módulo en su versión actual.
+M4 conserva la exigencia de un CI exitoso para la punta de `develop`. Para los otros módulos se toma la ejecución exitosa más reciente del workflow de push correspondiente y se exige que su SHA pertenezca al historial de la rama. Se compara también con las revisiones OCI en ejecución y con el último despliegue registrado para bloquear retrocesos y ramas divergentes. El proceso verifica el índice, los manifests y las configuraciones de AMD64 y ARM64 antes del primer `docker pull`. Exige el SHA completo y el repositorio en las etiquetas OCI, vuelve a verificar la imagen nativa tras el pull, y aplica el digest del índice en Compose. Una etiqueta que cambió hacia otro SHA, una publicación parcial o un fallo de CI dejan el módulo en su versión actual. El almacén clásico puede identificar la imagen por la configuración OCI, y containerd por el índice. La inspección local verifica el digest, plataforma, etiquetas y capas de la configuración verificada. En el arranque se comprueba el manifest nativo reportado por Docker cuando está disponible y se exige cuando el contenedor se identifica por el índice. El journal conserva el manifest anterior para verificar la reversión.
 
-**Dependencia de M1 y M2.** Las configuraciones OCI inspeccionadas para AMD64 y ARM64 en sus etiquetas `develop` carecen de `org.opencontainers.image.revision`. Mantener WUD para cada uno hasta que su mantenedor publique una ejecución aprobada con `org.opencontainers.image.revision=${{ github.sha }}` en ambas arquitecturas. En M1 debe fijarse en las etiquetas de `docker/build-push-action` del job `publish-arch`. En M2 debe pasarse a `docker buildx build` con `--label "org.opencontainers.image.revision=$GITHUB_SHA"`. Los workflows están enlazados en la tabla.
+**Publicaciones comprobadas.** M1 en `149b26f53f64`, M2 en `08b42871afda` y M3 en `0bb93b80637e` publicaron ambas arquitecturas con el SHA OCI esperado. El traspaso sigue condicionado al esquema y a la sonda autenticada. Mantener WUD para M1 y M2 hasta completar esos controles.
 
 ## Instalación sin recrear servicios
 
@@ -66,6 +66,32 @@ M1 y M2 usan únicamente la clave `baseline`. Registrar un SHA que respete el hi
 - **M3 y Alembic.** Se comparan las revisiones, el entorno Alembic, los modelos de persistencia y el Dockerfile. El CD exige que `public.alembic_version` coincida con los heads aprobados. El comando gestionado conserva Uvicorn y omite `alembic upgrade head`. La revisión `0006` crea un contador, rellena `publication.change_seq` y añade una restricción e índice. Si la VPS sigue en `0005`, medir bloqueos y duración del backfill sobre una restauración, probar la versión anterior con el esquema resultante y programar la aplicación manual desde la imagen candidata verificada. Registrar los heads efectivos después de validar. [Migración Alembic 0006 en M3](https://github.com/NahuelCatrileo/DPMod3-2026/blob/dev/alembic/versions/0006_publication_change_seq.py)
 
 Si una migración impide el arranque o las operaciones de la versión de respaldo, conservar el módulo fuera del automatismo y coordinar una ventana con plan de recuperación de datos probado. El CD nunca ejecuta downgrades ni restaura bases automáticamente. Mantener controles de acceso y permisos de las bases existentes.
+
+## Diagnóstico del preflight y reconciliación de M1
+
+El journal de la VPS contiene las dos filas candidatas con los timestamps `1796421736181` y `1796869465829` y sus hashes exactos. También conserva las siguientes cinco filas, verificadas por timestamp y SHA-256 contra los archivos que preceden a la consolidación `c52b714`.
+
+| Timestamp | Migración histórica | Origen y efecto |
+| --- | --- | --- |
+| `1788910536131` | `0000_amused_gauntlet` | `1120219` crea `videos` y su enum. |
+| `1788930054206` | `0001_naive_patriot` | `1120219` agrega campos de carga multipart. |
+| `1789751537840` | `0002_flawless_ma_gnuci` | `c295325` agrega tamaño y checksum. |
+| `1790627651957` | `0003_us_a5_checksum_unico` | `f376ff4` agrega el checksum declarado y un índice único. |
+| `1790801021640` | `0004_borradores_abandonados` | `d39c654` agrega `created_at`. |
+
+Se restauraron localmente el esquema y las filas del journal del respaldo `db.dump` del preflight en PostgreSQL 16 desechable. Al comparar columnas, tipos, defaults, enums, índices y restricciones con una base creada a partir de las dos migraciones candidatas, el único delta detectado fue `videos.metadata jsonb NULL`. Una consulta de solo lectura confirmó que esa columna existe en la VPS y, al momento del chequeo, carecía de valores no nulos. Las cinco filas son trazabilidad heredada y esa columna es una divergencia física. El gate Drizzle sigue exigiendo igualdad exacta de todo el journal.
+
+Para reconciliar conservando el historial, preparar una base nueva a partir del SHA candidato en una ventana aprobada. Mantener la base original, su columna heredada y sus siete registros intactos. Ensayar primero con una restauración completa autorizada:
+
+1. Crear la base candidata aplicando sus dos migraciones en una base vacía. Copiar las columnas canónicas de `videos`, `metadata_versions` y `outbox_events` en ese orden, con listas de columnas explícitas. Conservar IDs, relaciones, estados y los eventos pendientes.
+2. Comparar recuentos y contenido canónico, verificar el journal de cada base, preservar y revisar cualquier valor heredado de `videos.metadata`, y probar API, Garage y consumidor con fixtures. El ensayo realizado usó el esquema real restaurado y filas sintéticas para las tres tablas. Verificó la copia de los campos canónicos, la preservación de un valor de metadata en origen y los journals de siete y dos filas intactos.
+3. Para un cambio real, detener escrituras y despacho del outbox en una ventana aprobada, comprobar los eventos en tránsito y repetir la copia y verificación con los datos finales. Acordar cómo conservar las escrituras nuevas antes de volver a la base original. Mantener M1 bajo WUD hasta autorizar esa operación. La comprobación exacta del journal permanece igual.
+
+## Credencial dedicada de sonda
+
+M3 lee `AUTH_CLIENTS` al iniciar y espera un objeto JSON `{client_id: {"secret_hash": "...", "role": "service"}}`. En la VPS se verificaron cero clientes activos, ausencia de `/etc/pubtube-m4/probe.json` y HTTP 401 anónimo para las tres rutas. La cuenta dedicada propuesta es `pubtube-cd-probe`, con rol `service`. [Contrato y generador de M3](https://github.com/NahuelCatrileo/DPMod3-2026/blob/dev/scripts/generar_cliente.py)
+
+En una ventana autorizada, generar el secreto con `secrets.token_urlsafe(32)` y el hash con `app.services.client_credentials.hash_secret` del M3 revisado. Escribir el secreto directamente en un archivo temporal root:root con modo 0600 y renombrarlo atómicamente a `/etc/pubtube-m4/probe.json`. Incorporar solo el hash y el rol a la entrada `AUTH_CLIENTS` del env efectivo de M3, preservando los clientes existentes. Evitar pasar el secreto como argumento, imprimirlo o ejecutar el generador interactivo en un terminal con registro. El nuevo entorno requiere recrear M3 en esa ventana. Después, comprobar emisión del JWT y HTTP 200 de las tres rutas mediante las sondas del CD. En el ensayo aislado se probó Gateway por TLS con el emisor real de M3 y stubs de salud de M1 y M2, con respuestas 401 anónimo y 200 autenticado en cada ruta.
 
 ## Transferencia de cada módulo
 
