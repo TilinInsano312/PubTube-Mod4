@@ -1,5 +1,5 @@
 [Unit]
-Description=Deploy verified PubTube M4 develop images
+Description=Deploy verified PubTube module images
 After=docker.service network-online.target
 Requires=docker.service
 
@@ -10,4 +10,4 @@ StateDirectory=pubtube-m4
 StateDirectoryMode=0700
 UMask=0077
 ExecStart=/usr/bin/flock -n /run/pubtube-m4-deploy.lock /usr/bin/python3 /usr/local/lib/pubtube-m4/deploy.py
-TimeoutStartSec=35min
+TimeoutStartSec=90min

@@ -1,0 +1,14 @@
+# Manual legacy recovery only. Use the saved local image with --no-build.
+services:
+  module3-api:
+    image: pubtube-module3:local
+    build:
+      context: https://github.com/NahuelCatrileo/DPMod3-2026.git#dev
+      dockerfile: Dockerfile
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        alembic upgrade head
+        exec uvicorn app.main:app --host 0.0.0.0 --port "$${PORT}"
