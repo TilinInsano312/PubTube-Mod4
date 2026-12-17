@@ -60,11 +60,15 @@ Para consumir el broker de M2:
 EVENTS_SOURCE=rabbitmq
 RABBITMQ_URL=<secreto inyectado en el entorno>
 RABBITMQ_EXCHANGE=pubtube.events
-RABBITMQ_QUEUE=pubtube.gateway.module4
-RABBITMQ_ROUTING_KEYS=video.uploaded,metadata.updated,publish.*
+RABBITMQ_QUEUE=q.m4.experience
 ```
 
-La fuente RabbitMQ usa un exchange `topic`, valida el envelope antes de
+M2 provisiona el exchange `pubtube.events` y sus bindings. El Gateway verifica
+pasivamente la cola durable `q.m4.experience` y conserva los argumentos de M2.
+`RABBITMQ_ROUTING_KEYS` no modifica los bindings de una cola provisionada.
+Usar la misma red AMQP y vhost de M2. No iniciar otro consumidor del timeline
+en la misma cola salvo que se quiera repartir trabajo entre instancias.
+La fuente valida el envelope antes de
 publicarlo en el hub, confirma mensajes válidos y descarta mensajes inválidos.
 Los errores de conexión se registran sin incluir la URL ni el payload y se
 reintenta la conexión según `RABBITMQ_RECONNECT_SECONDS`. La cola y las

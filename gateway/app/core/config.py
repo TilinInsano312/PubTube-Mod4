@@ -85,7 +85,7 @@ class Settings(BaseSettings):
         validation_alias="RABBITMQ_EXCHANGE",
     )
     rabbitmq_queue: str = Field(
-        default="pubtube.gateway.module4",
+        default="q.m4.experience",
         validation_alias="RABBITMQ_QUEUE",
     )
     rabbitmq_routing_keys: str = Field(
