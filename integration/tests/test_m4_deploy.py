@@ -48,14 +48,14 @@ def registry_fixture(monkeypatch, module, tag, *, omit_arm=False, revision=SHA, 
         if arch == "arm64" and omit_arm:
             continue
         config = response("blobs/{digest}", {
-            "architecture": arch, "os": "linux",
+            "architecture": arch, "os": "linux", "rootfs": {"diff_ids": [IMAGE_ID]},
             "config": {"Labels": {cd.REVISION: revision, cd.SOURCE: f"https://github.com/{module.repository}"}},
         })
         manifest = response("manifests/{digest}", {
             "schemaVersion": 2, "mediaType": cd.MANIFEST_TYPES[0],
             "config": config, "layers": [{"digest": IMAGE_ID}],
         })
-        manifests.append({**manifest, "platform": {"os": "linux", "architecture": arch}})
+        manifests.append({**manifest, "mediaType": cd.MANIFEST_TYPES[0], "platform": {"os": "linux", "architecture": arch}})
         if bad_digest:
             # The registry can lie about content, even while echoing the requested digest.
             raw, checksum = responses[f"blobs/{config['digest']}"]
@@ -83,7 +83,8 @@ def test_registry_verifies_multiarch_index_and_returns_only_digest_references(mo
     ref, configs = cd.registry(cd.M3, tag, SHA)
     assert ref == f"{cd.M3.image}@{index_digest}"
     assert set(configs) == {"arm64", "amd64"}
-    assert all(cd.DIGEST.fullmatch(config) for config in configs.values())
+    assert all(cd.DIGEST.fullmatch(platform["config"]) and cd.DIGEST.fullmatch(platform["manifest"])
+               for platform in configs.values())
 
 
 @pytest.mark.parametrize(("options", "error"), [
@@ -297,17 +298,24 @@ def test_readonly_never_pulls_or_writes_activation_state(isolated, monkeypatch):
     assert not (isolated / "images.json").exists()
 
 
-def test_m2_pulls_one_verified_index_for_both_services(isolated, monkeypatch):
+@pytest.mark.parametrize("index_id", [False, True])
+def test_m2_pulls_one_verified_index_for_both_services(isolated, monkeypatch, index_id):
     module = cd.M2
     ref = f"{module.image}@sha256:" + "e" * 64
     old_ref = f"{module.image}@sha256:" + "d" * 64
     cd.container.return_value = {"Image": IMAGE_ID, "Config": {
         "Image": old_ref, "Labels": {cd.REVISION: OLD, "wud.watch": "false"},
     }}
-    cd.local_image.return_value = {"Id": IMAGE_ID, "RepoDigests": [ref], "Os": "linux",
-                                   "Architecture": "arm64", "Config": {"Labels": {cd.REVISION: SHA}}}
+    platform = {"config": IMAGE_ID, "manifest": "sha256:" + "7" * 64, "arch": "arm64",
+                "layers": ["sha256:" + "b" * 64], "labels": {cd.REVISION: SHA}}
+    image_id = ref.split("@")[1] if index_id else IMAGE_ID
+    cd.local_image.side_effect = lambda requested: (
+        {"Id": image_id, "RepoDigests": [ref], "Os": "linux", "Architecture": "arm64",
+         "RootFS": {"Layers": platform["layers"]}, "Config": {"Labels": platform["labels"]}}
+        if requested == ref else {"Id": IMAGE_ID}
+    )
     cd.run.side_effect = ["", "aarch64", ""]
-    monkeypatch.setattr(cd, "registry", Mock(return_value=(ref, {"arm64": IMAGE_ID})))
+    monkeypatch.setattr(cd, "registry", Mock(return_value=(ref, {"arm64": platform})))
     monkeypatch.setattr(cd, "candidate", Mock(return_value=SHA))
     monkeypatch.setattr(cd, "ancestor", Mock(return_value=True))
     monkeypatch.setattr(cd, "verify_schema", Mock())
@@ -348,3 +356,58 @@ def test_pending_recovery_cannot_overwrite_a_newer_container(isolated):
         cd.recover(module)
     assert pending.exists()
     assert not (isolated / "images.json").exists()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("RepoDigests", []), ("Architecture", "amd64"), ("Os", "windows"),
+    ("RootFS", {"Layers": ["wrong-layer"]}), ("Config", {"Labels": {cd.REVISION: OLD}}),
+])
+def test_index_identity_also_requires_verified_native_metadata(field, value):
+    ref = "ghcr.io/example/image@sha256:" + "c" * 64
+    expected = {"id": ref.split("@")[1], "config": IMAGE_ID, "arch": "arm64",
+                "layers": ["fixture-layer"], "labels": {cd.REVISION: SHA}}
+    image = {"Id": expected["id"], "RepoDigests": [ref], "Architecture": "arm64", "Os": "linux",
+             "RootFS": {"Layers": expected["layers"]}, "Config": {"Labels": expected["labels"]}}
+    assert cd.matches_local(ref, image, expected)
+    image[field] = value
+    assert not cd.matches_local(ref, image, expected)
+
+
+def test_container_index_requires_the_verified_platform_descriptor():
+    expected = {"id": "index", "manifest": "native-manifest", "config": "native-config", "arch": "arm64"}
+    assert cd.matches_running({"Image": "native-config"}, expected)
+    assert cd.matches_running({"Image": "index", "ImageManifestDescriptor": {"digest": "native-manifest"}}, expected)
+    assert not cd.matches_running({"Image": "index"}, expected)
+    assert not cd.matches_running({"Image": "index", "ImageManifestDescriptor": {
+        "digest": "native-manifest", "platform": {"architecture": "amd64", "os": "linux"},
+    }}, expected)
+    assert not cd.matches_running({"Image": "index", "ImageManifestDescriptor": {"digest": "other-manifest"}}, expected)
+    assert not cd.matches_running({"Image": "other", "ImageManifestDescriptor": {"digest": "native-manifest"}}, expected)
+
+
+def test_wrong_selected_manifest_triggers_index_store_rollback(isolated):
+    module = cd.M3
+    name = module.services[0]
+    previous_ref = "ghcr.io/example/image@sha256:" + "a" * 64
+    target_ref = "ghcr.io/example/image@sha256:" + "b" * 64
+    previous_id, target_id = previous_ref.split("@")[1], target_ref.split("@")[1]
+    previous_identity = {"id": previous_id, "manifest": "previous-manifest"}
+    platform = {"id": target_id, "manifest": "expected-native", "config": IMAGE_ID, "arch": "arm64",
+                "layers": ["fixture-layer"], "labels": {cd.REVISION: SHA}}
+    before = {"Image": previous_id, "Config": {"Image": previous_ref},
+              "ImageManifestDescriptor": {"digest": "previous-manifest"}}
+    wrong = {"Image": target_id, "Config": {"Image": target_ref},
+             "ImageManifestDescriptor": {"digest": "wrong-manifest"}}
+    cd.container.side_effect = [before, wrong, wrong, before]
+    cd.run.side_effect = lambda *args, **kwargs: "container-id" if args[:2] == ("docker", "ps") else ""
+    cd.local_image.side_effect = lambda ref: (
+        {"Id": previous_id} if ref == previous_ref else
+        {"Id": target_id, "RepoDigests": [ref], "Architecture": "arm64", "Os": "linux",
+         "RootFS": {"Layers": platform["layers"]}, "Config": {"Labels": platform["labels"]}}
+    )
+    with pytest.raises(RuntimeError, match="Unexpected running image ID"):
+        cd.deploy(module, SHA, {name: {"image": previous_ref}}, {name: {"image": target_ref}},
+                  {name: platform}, {name: previous_identity})
+    assert cd.active() == {name: {"image": previous_ref}}
+    assert not (module.state / "pending.json").exists()
+    assert cd.read(module.state / "failed.json") == SHA
