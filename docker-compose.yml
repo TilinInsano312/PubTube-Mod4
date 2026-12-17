@@ -60,7 +60,7 @@ services:
       EVENTS_MOCK_INTERVAL_SECONDS: "${EVENTS_MOCK_INTERVAL_SECONDS:-0}"
       RABBITMQ_URL: "${RABBITMQ_URL:-}"
       RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-pubtube.events}"
-      RABBITMQ_QUEUE: "${RABBITMQ_QUEUE:-pubtube.gateway.module4}"
+      RABBITMQ_QUEUE: "${RABBITMQ_QUEUE:-q.m4.experience}"
       RABBITMQ_ROUTING_KEYS: "${RABBITMQ_ROUTING_KEYS:-m1.video.uploaded,m1.metadata.updated,m3.publish.scheduled,m3.publish.completed,m3.publish.failed}"
       RABBITMQ_PREFETCH_COUNT: "${RABBITMQ_PREFETCH_COUNT:-50}"
       RABBITMQ_RECONNECT_SECONDS: "${RABBITMQ_RECONNECT_SECONDS:-5}"

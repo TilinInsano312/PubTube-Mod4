@@ -61,6 +61,7 @@ def build_event_runtime(settings: Settings) -> EventRuntime:
             routing_keys=settings.rabbitmq_routing_key_list,
             prefetch_count=settings.rabbitmq_prefetch_count,
             reconnect_seconds=settings.rabbitmq_reconnect_seconds,
+            provisioned=True,
         )
     else:
         source = MockEventSource(

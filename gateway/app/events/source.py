@@ -131,6 +131,7 @@ class RabbitMQEventSource:
         routing_keys: Sequence[str],
         prefetch_count: int,
         reconnect_seconds: float,
+        provisioned: bool = False,
         logger: logging.Logger | None = None,
     ) -> None:
         if not url.strip():
@@ -142,6 +143,7 @@ class RabbitMQEventSource:
         self._routing_keys = tuple(routing_keys)
         self._prefetch_count = prefetch_count
         self._reconnect_seconds = reconnect_seconds
+        self._provisioned = provisioned
         self._logger = logger or get_logger()
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -205,19 +207,18 @@ class RabbitMQEventSource:
             channel = await connection.channel()
             self._channel = channel
             await channel.set_qos(prefetch_count=self._prefetch_count)
-            exchange = await channel.declare_exchange(
-                self._exchange_name,
-                aio_pika.ExchangeType.TOPIC,
-                durable=True,
-            )
-            queue = await channel.declare_queue(
-                self._queue_name,
-                durable=True,
-                auto_delete=False,
-            )
+            if self._provisioned:
+                queue = await channel.get_queue(self._queue_name, ensure=True)
+            else:
+                exchange = await channel.declare_exchange(
+                    self._exchange_name, aio_pika.ExchangeType.TOPIC, durable=True,
+                )
+                queue = await channel.declare_queue(
+                    self._queue_name, durable=True, auto_delete=False,
+                )
+                for routing_key in self._routing_keys:
+                    await queue.bind(exchange, routing_key=routing_key)
             self._queue = queue
-            for routing_key in self._routing_keys:
-                await queue.bind(exchange, routing_key=routing_key)
             self._consumer_tag = await queue.consume(self._on_message, no_ack=False)
             self._logger.info(
                 "rabbitmq event source connected",
