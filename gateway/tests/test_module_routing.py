@@ -2,7 +2,7 @@ import asyncio
 import gzip
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.api.dependencies import get_upstream_service
 from app.core.config import settings
+from app.events.access import ContractOwnerEventAccessPolicy
 from app.main import app
 from app.services.upstreams import UpstreamService
 
@@ -141,7 +142,8 @@ def routing_client(
     app.dependency_overrides[get_upstream_service] = lambda: upstream_service
 
     try:
-        with TestClient(app) as client:
+        # The shared app retains rate-limit windows between tests.
+        with TestClient(app, client=(f"routing-{uuid4()}", 50000)) as client:
             yield client, observed
     finally:
         app.dependency_overrides.pop(get_upstream_service, None)
@@ -439,9 +441,77 @@ def test_event_history_fails_closed_without_ownership_contract(routing_client):
         JWT_SECRET,
         algorithm=JWT_ALGORITHM,
     )
-    response = client.get("/api/events/known-correlation", headers={"Authorization": f"Bearer {user_token}"})
+    response = client.get("/api/events/00112233-4455-4677-8899-aabbccddeeff", headers={"Authorization": f"Bearer {user_token}"})
     assert response.status_code == 503
     assert observed == []
+
+
+
+def test_event_history_filters_each_row_and_hides_private_trace(routing_client, monkeypatch):
+    client, observed = routing_client
+    monkeypatch.setattr(
+        app.state.event_runtime.hub, "policy",
+        ContractOwnerEventAccessPolicy({"module-3"}, enabled=True),
+    )
+    correlation = "00112233-4455-4677-8899-aabbccddeeff"
+    missing = "00112233-4455-4677-8899-aabbccddee00"
+    broken = "00112233-4455-4677-8899-aabbccddee01"
+    malformed = "00112233-4455-4677-8899-aabbccddee02"
+
+    def auth(subject, kind="user"):
+        token = jwt.encode(
+            {"sub": subject, "kind": kind, "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            JWT_SECRET,
+            algorithm=JWT_ALGORITHM,
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    def row(event_id, owner, source="module-3", day=2):
+        return {
+            "id": event_id, "type": "publish.scheduled", "version": 1,
+            "timestamp": f"2026-12-{day:02}T00:00:00Z", "source": source,
+            "correlation_id": correlation, "causation_id": None,
+            "routing_key": "m3.publish.scheduled", "payload": {"ownerId": owner},
+        }
+
+    async def handle(request):
+        observed.append(request)
+        reference = request.url.path.rsplit("/", 1)[1]
+        if reference == missing:
+            return httpx.Response(404, json={"detail": "M2 internal detail"})
+        if reference == broken:
+            raise httpx.ConnectError("M2 unavailable", request=request)
+        if reference == malformed:
+            return httpx.Response(200, json={"correlationId": correlation, "events": []})
+        return httpx.Response(200, json={"correlationId": correlation, "events": [
+            row("later", "alice"), row("hidden", "carol"), row("legacy", None),
+            row("untrusted", "alice", source="unverified"), row("earlier", "alice", day=1),
+        ]})
+
+    upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    service = UpstreamService(client=upstream_client, timeout=TIMEOUT, config=settings)
+    original_upstream = app.dependency_overrides[get_upstream_service]
+    app.dependency_overrides[get_upstream_service] = lambda: service
+    try:
+        response = client.get(f"/api/events/{correlation}", headers=auth("alice"))
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "private, no-store"
+        result = response.json()
+        assert result["correlationId"] == correlation
+        assert [event["id"] for event in result["events"]] == ["earlier", "later"]
+        assert all(event["correlationId"] == correlation for event in result["events"])
+        assert all("routing_key" not in event for event in result["events"])
+        assert "authorization" not in observed[-1].headers
+        private_response = client.get(f"/api/events/{correlation}", headers=auth("bob"))
+        missing_response = client.get(f"/api/events/{missing}", headers=auth("bob"))
+        assert private_response.status_code == missing_response.status_code == 404
+        assert private_response.json() == missing_response.json()
+        assert client.get(f"/api/events/{broken}", headers=auth("alice")).status_code == 503
+        assert client.get(f"/api/events/{malformed}", headers=auth("alice")).status_code == 503
+        assert client.get(f"/api/events/{correlation}", headers=auth("service", "service")).status_code == 403
+    finally:
+        app.dependency_overrides[get_upstream_service] = original_upstream
+        asyncio.run(upstream_client.aclose())
 
 
 def test_init_preserves_decoded_payload_without_stale_headers(routing_client):
