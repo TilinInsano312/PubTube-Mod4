@@ -22,10 +22,7 @@ services:
     image: ghcr.io/sebasinmas/pubtube-modulo1:develop
     restart: unless-stopped
     labels:
-      wud.watch: "true"
-      wud.watch.digest: "true"
-      wud.tag.include: "^develop$"
-      wud.trigger.include: dockercompose.local
+      wud.watch: "false"
       pubtube.logs.module1: "true"
     environment:
       NODE_ENV: production
@@ -184,10 +181,7 @@ services:
     image: ghcr.io/carloscienfuegos1/pubtube-modulo2:develop
     restart: unless-stopped
     labels:
-      wud.watch: "true"
-      wud.watch.digest: "true"
-      wud.tag.include: "^develop$"
-      wud.trigger.include: dockercompose.local
+      wud.watch: "false"
       pubtube.logs.module2: "true"
     env_file:
       - ./envsModulos/envmodulo2
@@ -216,10 +210,7 @@ services:
     image: ghcr.io/carloscienfuegos1/pubtube-modulo2:develop
     restart: unless-stopped
     labels:
-      wud.watch: "true"
-      wud.watch.digest: "true"
-      wud.tag.include: "^develop$"
-      wud.trigger.include: dockercompose.local
+      wud.watch: "false"
       pubtube.logs.module2: "true"
     env_file:
       - ./envsModulos/envmodulo2
@@ -234,6 +225,12 @@ services:
         condition: service_healthy
       module2-db:
         condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import sys; sys.exit(b'src/event_store_consumer.py' not in open('/proc/1/cmdline', 'rb').read().split(bytes(1)))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
     networks:
       - module2-internal
 
@@ -259,11 +256,7 @@ services:
       - module2-internal
 
   module3-api:
-    # La imagen de M3 aÃƒÂºn no publica arm64; construir su rama dev en la VPS.
-    build:
-      context: https://github.com/NahuelCatrileo/DPMod3-2026.git#dev
-      dockerfile: Dockerfile
-    image: pubtube-module3:local
+    image: ghcr.io/nahuelcatrileo/dpmod3-2026:develop
     restart: unless-stopped
     labels:
       wud.watch: "false"
@@ -284,7 +277,6 @@ services:
       - -c
       - |
         set -eu
-        alembic upgrade head
         exec uvicorn app.main:app --host 0.0.0.0 --port "$${PORT}"
     depends_on:
       module3-db:
