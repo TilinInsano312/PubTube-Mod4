@@ -27,6 +27,16 @@ services:
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
       JWT_ISSUER: "${JWT_ISSUER:-}"
       JWT_AUDIENCE: "${JWT_AUDIENCE:-}"
+      SMTP_ENABLED: "${SMTP_ENABLED:-false}"
+      SMTP_HOST: "${SMTP_HOST:-mailpit}"
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-no-reply@localhost.test}"
+      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-PubTube}"
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-false}"
+      SMTP_USE_SSL: "${SMTP_USE_SSL:-false}"
+      SMTP_TIMEOUT_SECONDS: "${SMTP_TIMEOUT_SECONDS:-10}"
     networks:
       - module4-internal
     depends_on:
@@ -38,6 +48,16 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    profiles: [smtp]
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    networks:
+      - module4-internal
 
   gateway:
     build:

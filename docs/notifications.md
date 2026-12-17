@@ -59,9 +59,122 @@ inserted = repository.store(NotificationInput(
 
 La unicidad `(event_id, recipient)` persiste tras reinicios y permite el mismo evento para varios usuarios; el suscriptor debe garantizar que `event_id` sea estable y globalmente único entre sus productores. No se guardan credenciales, tokens ni mensajes en logs. `created_at` procede de PostgreSQL como `timestamptz` y se serializa con zona UTC; `read` comienza en falso. `event_id` es metadato interno de idempotencia y no se expone en la respuesta.
 
-`notify.team` se describe con destinatarios, canal, asunto y cuerpo, pero es necesario acordar el formato y correspondencia de destinatarios con UUID de usuario. M2 documenta `m4.team.notified`; confirmar semántica y routing key antes de consumirlo. Eventos de publicación M3 carecen de destinatario. M3 guarda `owner_id` internamente, pero `GET /api/publish/{publish_id}/status` no lo expone, por lo que no existe allí un contrato para resolverlo; se necesita acuerdo entre equipos antes de crear notificaciones para esos eventos. No se deduce un destinatario global.
+`notify.team` se describe con destinatarios, canal, asunto y cuerpo, pero es necesario acordar el formato y correspondencia de destinatarios con UUID de usuario. M2 documenta `m4.team.notified`; confirmar semántica y routing key antes de consumirlo. Los eventos actuales de publicación de M3 pueden transportar `ownerId`, pero no contienen el correo electrónico. Ni `GET /api/auth/me` (que representa a la cuenta autenticada) ni el endpoint de estado constituyen un resolver arbitrario de UUID a correo para un worker; se necesita un contrato autorizado entre equipos antes de crear notificaciones para esos eventos. No se deduce un destinatario global ni se consulta directamente la base de M3.
 
 Compose de producción conecta RabbitMQ y el servicio a `messaging-internal`. Confirmar transporte real de M3, bindings, credenciales, cola y resolver antes de habilitar el consumidor. El ensayo de transporte siguiente no demuestra que M3 publique ni que exista una resolución autorizada.
+
+## US-D3.T1 · Proveedor SMTP
+
+El adaptador vive en `notifications-service/notifications_app/smtp.py` y usa
+solo la biblioteca estándar (`smtplib`, `email` y `asyncio`). La interfaz
+`NotificationDelivery` y los objetos `NotificationMessage`, `DeliveryResult` y
+`EmailAttachment` están en `delivery.py`; un futuro adaptador webhook puede
+implementar el mismo puerto. Cada llamada hace un único intento: el adaptador
+no aplica backoff ni reintentos, y devuelve `result.retryable` junto con la
+clasificación `transient`, `permanent`, `authentication` o `configuration` para
+que US-D3.T3 mantenga una sola política de reintentos.
+
+Antes de crear el mensaje, el worker debe resolver el UUID con
+`AuthorizedEmailResolver` (`recipients.py`). El resolver debe devolver un
+`AuthorizedRecipient` desde una fuente autorizada; el SMTP adapter rechaza
+correos sin esa marca, vuelve a validar la dirección y nunca usa un correo
+global o un fallback. `StaticRecipientResolver` solo es un doble de prueba.
+Esta tarea no conecta el consumidor RabbitMQ ni envía correo por cada evento.
+
+Uso desde US-D3.T3:
+
+```python
+from notifications_app.delivery import EmailAttachment, NotificationMessage
+from notifications_app.smtp import SMTPProvider
+
+provider = SMTPProvider.from_environment()
+recipient = await resolver.resolve(user_id, correlation_id=correlation_id)
+if recipient is not None:
+    result = await provider.deliver(NotificationMessage(
+        recipient=recipient,
+        subject="Publicación lista",
+        text_body="La publicación terminó.",
+        html_body="<p>La publicación terminó.</p>",
+        attachments=(EmailAttachment("informe.pdf", pdf_bytes, "application/pdf"),),
+        correlation_id=correlation_id,
+        event_id=notification_id,
+    ))
+    # result.retryable == True solo para una falla transitoria.
+```
+
+### Variables de entorno
+
+| Variable | Valor local | Producción/DEV |
+| --- | --- | --- |
+| `SMTP_ENABLED` | `false` | `true` solo con configuración verificada |
+| `SMTP_HOST` | `mailpit` | Host del relay SMTP |
+| `SMTP_PORT` | `1025` | `587` con STARTTLS o `465` con SSL/TLS |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | vacíos en Mailpit | Credenciales inyectadas fuera de Git |
+| `SMTP_FROM_EMAIL` | `no-reply@localhost.test` | Remitente autorizado por el proveedor |
+| `SMTP_FROM_NAME` | `PubTube` | Nombre visible del remitente |
+| `SMTP_USE_TLS` | `false` en Mailpit | `true` para STARTTLS |
+| `SMTP_USE_SSL` | `false` | `true` solo para TLS implícito |
+| `SMTP_TIMEOUT_SECONDS` | `10` | Timeout positivo ajustado al relay |
+
+Si `SMTP_ENABLED=false` o la configuración no es válida, el proceso arranca y
+el proveedor queda desactivado. Una entrega solicitada con configuración
+inválida devuelve un resultado permanente de configuración; no se intenta
+conectar. `SMTP_USE_TLS` y `SMTP_USE_SSL` no pueden estar activos a la vez.
+
+### Desarrollo con Mailpit
+
+Mailpit es un servidor de pruebas local: escucha por defecto SMTP en `1025` y
+su interfaz web en `8025`, sin autenticación ni cifrado por defecto ([documentación oficial](https://mailpit.axllent.org/docs/install/)). La imagen
+Docker es `axllent/mailpit`; el servicio está en el perfil Compose `smtp` y no
+se inicia con el stack normal.
+
+```sh
+SMTP_ENABLED=true \
+docker compose --profile smtp up --build -d module4-db notifications-service mailpit
+
+# Abrir la bandeja local
+# http://localhost:8025
+```
+
+Con `SMTP_HOST=mailpit`, `SMTP_PORT=1025`, `SMTP_USE_TLS=false` y
+`SMTP_USE_SSL=false`, el worker puede enviar a cualquier dirección de prueba;
+Mailpit no entrega mensajes fuera del entorno. Para detener y borrar el buzón
+local: `docker compose --profile smtp down -v`.
+
+### Proveedor SMTP gratuito en DEV/VPS
+
+Se puede usar un relay con plan gratuito vigente, por ejemplo [Brevo SMTP](https://help.brevo.com/hc/en-us/articles/360001005870-SMTP-relay), sujeto a sus límites y condiciones actuales. Crear el remitente/dominio en el panel del proveedor, generar la credencial SMTP y suministrarla únicamente en el `.env` de la VPS o en el gestor de secretos. Como configuración inicial, usar el host del proveedor, puerto `587`, `SMTP_USE_TLS=true` y `SMTP_USE_SSL=false`; el puerto `465` requiere SSL/TLS implícito ([referencia de puertos de Brevo](https://help.brevo.com/hc/en-us/articles/10905415650322-Which-SMTP-port-should-I-use-Port-587-465-or-2525)). No publicar la contraseña, el token ni la cuenta del relay en este repositorio.
+
+### Garantías y límites
+
+- La cola de M2 y el `notificationId` determinista son la base para la
+  deduplicación del worker; este adaptador no persiste estado de entrega.
+- La confirmación de SMTP significa que el servidor remoto aceptó el mensaje,
+  no que llegó al buzón. Si se pierde la respuesta después de `DATA`, repetir
+  puede generar un duplicado: el comportamiento real es como máximo
+  *at-least-once* para el intento del proveedor.
+- US-D3.T3 debe persistir el estado por evento, destinatario y canal antes de
+  confirmar RabbitMQ, coordinar su política de reintentos con `retryable` y no
+  añadir una segunda capa de reintentos dentro de SMTP.
+- La resolución real de correo por UUID sigue pendiente de un contrato
+  autorizado entre M3/M4. `GET /api/auth/me` sirve para la cuenta autenticada,
+  pero no se usa como consulta arbitraria desde el worker y M4 no consulta la
+  base de M3.
+
+### Pruebas
+
+Las pruebas focalizadas no envían correo real y usan un doble de `smtplib`:
+
+```sh
+cd notifications-service
+python -m pip install -r requirements-dev.txt
+pytest -q tests/test_smtp.py
+ruff check --select E4,E7,E9,F notifications_app tests
+```
+
+La validación de Compose se ejecuta desde la raíz con
+`docker compose config --quiet` y también con el perfil Mailpit. La prueba
+manual anterior permite validar MIME, HTML y adjuntos PDF en la interfaz local.
 
 ## Push privado US-D2.T3
 
