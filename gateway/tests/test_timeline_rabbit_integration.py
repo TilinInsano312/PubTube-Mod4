@@ -95,10 +95,10 @@ def test_real_rabbit_event_is_persisted_before_ack_and_private():
             }
             body = json.dumps(fact).encode()
             await exchange.publish(aio_pika.Message(body=body, delivery_mode=aio_pika.DeliveryMode.PERSISTENT), routing_key)
-            async with audit.iterator() as messages:
-                copy = await asyncio.wait_for(anext(messages), timeout=5)
-                assert copy.body == body
-                await copy.ack()
+            # Basic.Get leaves the audit binding intact for the later publishes.
+            copy = await audit.get(timeout=5)
+            assert copy.body == body
+            await copy.ack()
 
             rows = []
             for _ in range(100):
