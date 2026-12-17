@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import psycopg
+from psycopg import Cursor
 from psycopg.rows import dict_row
 
 State = Literal["scheduled", "published", "failed"]
@@ -82,34 +83,65 @@ class PublicationProjection:
         """
         with psycopg.connect(self.database_url) as connection:
             with connection.cursor() as cursor:
-                # Serialize even the first concurrent insertion of a publication.
-                cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (event.publication_id,))
-                cursor.execute("SELECT publication_id, owner_id FROM m4_publication_events WHERE event_id = %s", (event.event_id,))
-                existing_event = cursor.fetchone()
-                if existing_event:
-                    if existing_event != (event.publication_id, event.owner_id):
-                        raise ProjectionConflict("event identity conflict")
-                    return False
-                cursor.execute("SELECT owner_id, version FROM m4_publications WHERE publication_id = %s FOR UPDATE", (event.publication_id,))
-                existing = cursor.fetchone()
-                if existing and existing[0] != event.owner_id:
-                    raise ProjectionConflict("publication ownership conflict")
-                cursor.execute("INSERT INTO m4_publication_events (event_id, publication_id, owner_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING event_id", (event.event_id, event.publication_id, event.owner_id))
-                if cursor.fetchone() is None:
-                    # A simultaneous event-id collision for another publication is unsafe.
-                    raise ProjectionConflict("event identity conflict")
-                if existing and existing[1] >= event.version:
-                    return False
-                cursor.execute("""INSERT INTO m4_publications
-                    (publication_id, content_id, owner_id, state, scheduled_at, published_at, updated_at, event_id, version)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (publication_id) DO UPDATE SET content_id = EXCLUDED.content_id,
-                    state = EXCLUDED.state, scheduled_at = EXCLUDED.scheduled_at,
-                    published_at = EXCLUDED.published_at, updated_at = EXCLUDED.updated_at,
-                    event_id = EXCLUDED.event_id, version = EXCLUDED.version""",
-                    (event.publication_id, event.content_id, event.owner_id, event.state,
-                     event.scheduled_at, event.published_at, event.updated_at, event.event_id, event.version))
-                return True
+                self._lock_owner(cursor, event.owner_id)
+                return self._apply(cursor, event)
+
+    @staticmethod
+    def _lock_owner(cursor: Cursor, owner_id: str) -> None:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (owner_id,))
+
+    @staticmethod
+    def _apply(cursor: Cursor, event: PublicationEvent) -> bool:
+        # Serialize even the first concurrent insertion of a publication.
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (event.publication_id,))
+        cursor.execute("SELECT publication_id, owner_id FROM m4_publication_events WHERE event_id = %s", (event.event_id,))
+        existing_event = cursor.fetchone()
+        if existing_event:
+            if existing_event != (event.publication_id, event.owner_id):
+                raise ProjectionConflict("event identity conflict")
+            return False
+        cursor.execute("SELECT owner_id, version FROM m4_publications WHERE publication_id = %s FOR UPDATE", (event.publication_id,))
+        existing = cursor.fetchone()
+        if existing and existing[0] != event.owner_id:
+            raise ProjectionConflict("publication ownership conflict")
+        cursor.execute("INSERT INTO m4_publication_events (event_id, publication_id, owner_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING event_id", (event.event_id, event.publication_id, event.owner_id))
+        if cursor.fetchone() is None:
+            # A simultaneous event-id collision for another publication is unsafe.
+            raise ProjectionConflict("event identity conflict")
+        if existing and existing[1] >= event.version:
+            return False
+        cursor.execute("""INSERT INTO m4_publications
+            (publication_id, content_id, owner_id, state, scheduled_at, published_at, updated_at, event_id, version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (publication_id) DO UPDATE SET content_id = EXCLUDED.content_id,
+            state = EXCLUDED.state, scheduled_at = EXCLUDED.scheduled_at,
+            published_at = EXCLUDED.published_at, updated_at = EXCLUDED.updated_at,
+            event_id = EXCLUDED.event_id, version = EXCLUDED.version""",
+            (event.publication_id, event.content_id, event.owner_id, event.state,
+             event.scheduled_at, event.published_at, event.updated_at, event.event_id, event.version))
+        return True
+
+    def reconcile(self, owner_id: str, events: tuple[PublicationEvent, ...], watermark: str) -> None:
+        """Apply a complete authorized snapshot and persist its checkpoint atomically.
+
+        The source must cover the owner's history through watermark. Versions
+        already applied from the live feed take precedence over older rows.
+        """
+        if not owner_id.strip() or not watermark.strip():
+            raise ValueError("verified owner and snapshot watermark required")
+        if any(event.owner_id != owner_id for event in events):
+            raise ProjectionConflict("snapshot ownership conflict")
+        with psycopg.connect(self.database_url) as connection:
+            with connection.cursor() as cursor:
+                self._lock_owner(cursor, owner_id)
+                for event in sorted(events, key=lambda row: row.publication_id):
+                    self._apply(cursor, event)
+                cursor.execute("""
+                    INSERT INTO m4_dashboard_sync (owner_id, state, watermark)
+                    VALUES (%s, 'ready', %s)
+                    ON CONFLICT (owner_id) DO UPDATE
+                    SET state = 'ready', watermark = EXCLUDED.watermark, updated_at = now()
+                """, (owner_id, watermark))
 
     def query(self, owner_id: str, *, from_at: datetime | None = None,
               to_at: datetime | None = None, state: State | None = None,

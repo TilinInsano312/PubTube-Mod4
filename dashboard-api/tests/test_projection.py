@@ -3,6 +3,7 @@
 Set DASHBOARD_TEST_DATABASE_URL only to a disposable test database. These tests
 never connect to DEV databases and do not assert integration with M3.
 """
+import asyncio
 import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -10,7 +11,10 @@ from uuid import uuid4
 
 import pytest
 
-from dashboard_app.projection import ProjectionConflict, PublicationEvent, PublicationProjection
+from dashboard_app.projection import ProjectionConflict, ProjectionNotReady, PublicationEvent, PublicationProjection
+from dashboard_app.reconciliation import (
+    PublicationReconciler, PublicationSnapshot, SnapshotUnavailable, UnavailableSnapshotSource,
+)
 
 
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
@@ -75,3 +79,49 @@ def test_empty_owner_rejected_before_access():
     repo = PublicationProjection("postgresql://unused")
     with pytest.raises(ValueError):
         repo.query("")
+
+
+def test_snapshot_reconciliation_preserves_live_versions_and_survives_restart(repository):
+    owner = str(uuid4())
+    other_owner = str(uuid4())
+    initial = event(owner_id=owner)
+    later = replace(initial, event_id=str(uuid4()), version=2, state="published")
+
+    class Source:
+        async def fetch_complete_snapshot(self, owner_id):
+            assert owner_id == owner
+            assert repository.apply(later)
+            return PublicationSnapshot(owner, (initial,), "checkpoint-1")
+
+    asyncio.run(PublicationReconciler(Source(), repository).synchronize(owner))
+    reopened = PublicationProjection(repository.database_url)
+    counts, rows = reopened.query(owner, require_ready=True)
+    assert counts["published"] == 1
+    assert rows[0]["version"] == 2
+    assert not reopened.apply(initial)
+    assert reopened.synchronization_state(other_owner) == "unsynchronized"
+    assert reopened.query(other_owner)[1] == []
+
+
+def test_snapshot_conflict_rolls_back_rows_and_readiness(repository):
+    owner = str(uuid4())
+    own = event(owner_id=owner, publication_id="a-" + str(uuid4()))
+    foreign = event(owner_id=str(uuid4()), publication_id="z-" + str(uuid4()))
+    repository.apply(foreign)
+    conflicting_row = replace(foreign, owner_id=owner, event_id=str(uuid4()))
+
+    with pytest.raises(ProjectionConflict):
+        repository.reconcile(owner, (own, conflicting_row), "checkpoint-1")
+
+    assert repository.synchronization_state(owner) == "unsynchronized"
+    assert repository.query(owner)[1] == []
+
+
+def test_unavailable_snapshot_keeps_owner_unsynchronized(repository):
+    owner = str(uuid4())
+
+    with pytest.raises(SnapshotUnavailable):
+        asyncio.run(PublicationReconciler(UnavailableSnapshotSource(), repository).synchronize(owner))
+
+    with pytest.raises(ProjectionNotReady, match="unsynchronized"):
+        repository.query(owner, require_ready=True)
