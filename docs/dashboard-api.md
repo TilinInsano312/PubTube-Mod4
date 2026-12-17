@@ -68,6 +68,16 @@ Excluye publishing y cancelled. El parámetro state limita los conteos.
 La lectura directa solo entrega conteos. items, limit y offset corresponden
 a la proyección PostgreSQL.
 
+En modo proyección, `data.items` contiene las filas del propietario, ordenadas
+por `scheduled_at` descendente y `publication_id` ascendente. Cada fila incluye
+`publication_id`, `content_id`, `owner_id`, `state`, `scheduled_at`,
+`published_at` (puede ser null), `updated_at`, `event_id` y `version`.
+`limit` (1–100, por defecto 50) y `offset` (por defecto 0) limitan solo las filas.
+Los totales abarcan todos los resultados de los filtros de estado y de fecha
+programada, con ambos límites de fecha incluidos. Una respuesta de proyección
+exitosa incluye `data.syncStatus: "ready"`. Si falta sincronización, el servicio
+devuelve `503 DASHBOARD_NOT_SYNCHRONIZED` con `syncStatus` en la raíz.
+
 Máximo de 50 páginas de 200 registros y 20 segundos por consulta. Si el
 historial queda incompleto devuelve 503, o 504 al agotar el tiempo. M3 no
 garantiza una instantánea entre páginas durante cambios concurrentes.
