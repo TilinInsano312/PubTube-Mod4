@@ -104,3 +104,19 @@ incluida en un mensaje no verificado es suficiente por sí sola. Una futura
 implementación debe validar la procedencia, asignar propiedad fiable y aplicar
 la misma comprobación a entrega en vivo y replay. Los fixtures de pruebas no
 son contratos acordados ni demuestran integración real.
+
+## Historial por referencia
+
+`GET /api/events/{correlationId}` acepta una referencia UUID y requiere un JWT
+de usuario. M4 consulta a M2 y aplica a cada evento la misma política de
+fuentes y propietarios que usa el SSE. El resultado `200` contiene
+`correlationId` y `events` con envelopes en camelCase ordenados por fecha e ID.
+Los eventos sin propietario verificable se excluyen. Una traza inexistente o
+sin eventos visibles devuelve el mismo `404`. Una política deshabilitada o una
+respuesta fallida de M2 devuelve `503`. Las respuestas `200`, `404` y `503` llevan
+`Cache-Control: private, no-store`.
+
+Habilitar `GATEWAY_EVENT_OWNER_CONTRACT_ENABLED` y configurar
+`GATEWAY_EVENT_OWNER_TRUSTED_SOURCES` solo para productores cuyo `payload.ownerId`
+provenga de una fuente autorizada. La conexión interna a M2 y sus productores
+deben estar restringidos a la infraestructura de confianza.
