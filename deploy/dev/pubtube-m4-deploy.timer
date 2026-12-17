@@ -1,0 +1,10 @@
+[Unit]
+Description=Check PubTube M4 develop CI every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

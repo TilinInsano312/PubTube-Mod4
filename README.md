@@ -1,5 +1,7 @@
 # PubTube-Mod4
 
+[Despliegue automático de M4 en DEV y reversión](deploy/dev/cd.md)
+
 ## API del dashboard
 
 El backend del dashboard vive en [`dashboard-api/`](dashboard-api/README.md),
