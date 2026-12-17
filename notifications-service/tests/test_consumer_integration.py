@@ -54,15 +54,19 @@ def test_real_broker_to_postgres():
             from test_consumer import event
             for body in (event(), event(), b"invalid"):
                 await channel.default_exchange.publish(aio_pika.Message(body), routing_key=queue_name, mandatory=True)
+            dead_lettered = False
             for _ in range(100):
                 rows = await asyncio.to_thread(repo.list_for_recipient, recipient)
-                incoming = await dlq.get(fail=False, timeout=1)
-                if incoming:
-                    await incoming.ack()
+                if not dead_lettered:
+                    incoming = await dlq.get(fail=False, timeout=1)
+                    if incoming:
+                        await incoming.ack()
+                        dead_lettered = True
+                if dead_lettered and rows:
                     break
                 await asyncio.sleep(.1)
             else:
-                pytest.fail("consumer did not route invalid event to test DLQ")
+                pytest.fail("consumer did not persist the notification and route the invalid event to the test DLQ")
             assert len(rows) == 1
         finally:
             await consumer.close()
