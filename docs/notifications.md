@@ -199,3 +199,37 @@ El 14 de diciembre de 2026, `test_real_broker_to_postgres` falló en `notificati
 Para reproducir, desde `notifications-service/` ejecutar `pytest -q tests/test_consumer_integration.py` con `M4_TEST_RABBIT_URL` y `M4_TEST_DATABASE_URL` apuntando a RabbitMQ y PostgreSQL desechables (base `m4_isolated_test`). Para cerrar la deuda, verificar de forma repetible que la reentrega persista exactamente una fila y que el mensaje inválido llegue a la cola de descarte. T3 conserva intactos el consumidor y la prueba.
 
 **Integración real con M3 pendiente.** La prueba del consumidor usa un resolver de prueba y el ensayo SSE inserta datos sintéticos. Sigue pendiente validar una publicación real con destinatario autorizado y JWT de M3.
+
+## US-D3.T2 · Slack y Discord
+
+`WebhookProvider` implementa el mismo puerto asíncrono `NotificationDelivery` y
+retorna `DeliveryResult`. Se crea en el ciclo de vida de notifications-service,
+sin consumidor AMQP adicional ni envío automático al persistir. US-D3.T3 puede
+incorporar plantillas, estados por canal y una política única de reintentos.
+Cada llamada hace un solo intento. 200/204 indican aceptación HTTP; 429 y 5xx
+son transitorios; 400/404/redirecciones son permanentes; 401/403 son fallos de
+autenticación. El adaptador no sigue redirecciones ni registra cuerpos o URLs.
+`Retry-After` corresponde a la futura política central de reintentos; este
+adaptador no espera ni reintenta. La aceptación HTTP no garantiza lectura humana.
+
+Variables en `.env` local o secretos de VPS: `WEBHOOK_ENABLED=false`,
+`DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`, `WEBHOOK_TIMEOUT_SECONDS=10`.
+Crear un Incoming Webhook en el canal de Discord o Slack autorizado y guardar
+su URL solo en secretos de despliegue. Cada proveedor se desactiva dejando
+vacía su propia URL. El servicio arranca con ambos vacíos. Se exigen HTTPS,
+hosts oficiales y ruta de webhook; la URL de destino debe coincidir exactamente
+con la configurada. El resolver debe acreditar propietario y destino antes de
+llamar a `deliver`. No hay resolver productivo ni destino global implícito:
+los eventos privados, incluidos `publish.scheduled`, `publish.completed`,
+`publish.failed` y solicitudes de M2, no se envían hasta que exista un contrato
+de destinatarios autorizado. El `type` lógico del sobre AMQP se mantiene
+separado de su routing key (`m2.notify.requested`). La cola y retry/DLQ siguen
+en el consumidor existente. Los fixtures de prueba son propietarios aislados.
+No se envían adjuntos por webhook. El llamador debe evitar incluir secretos y
+datos de terceros en asunto o cuerpo.
+
+Pruebas locales: desde `notifications-service`, instalar `requirements-dev.txt`
+y ejecutar `pytest -q tests/test_webhook.py`. Usan `httpx.MockTransport`, sin
+salida a canales reales. Una prueba real opcional requiere una URL autorizada
+inyectada por entorno, un resolver propietario aprobado y un mensaje de prueba
+sin datos privados; nunca se ejecuta en CI.

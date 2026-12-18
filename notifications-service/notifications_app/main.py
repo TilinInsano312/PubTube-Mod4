@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .consumer import consumer_from_environment
 from .repository import NotificationRepository
 from .smtp import SMTPProvider
+from .webhook import WebhookConfig, WebhookProvider
 
 
 @asynccontextmanager
@@ -27,6 +28,9 @@ async def lifespan(app: FastAPI):
     # Composition only: US-D3.T3 decides when an authorized notification is
     # delivered. Creating the adapter here keeps SMTP optional and lazy.
     app.state.smtp_provider = SMTPProvider.from_environment()
+    webhook_config = WebhookConfig.from_env()
+    app.state.discord_provider = WebhookProvider("discord", webhook_config)
+    app.state.slack_provider = WebhookProvider("slack", webhook_config)
     try:
         yield
     finally:
