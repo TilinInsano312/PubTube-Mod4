@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .consumer import consumer_from_environment
 from .repository import NotificationRepository
+from .smtp import SMTPProvider
 
 
 @asynccontextmanager
@@ -23,6 +24,9 @@ async def lifespan(app: FastAPI):
     if consumer:
         await consumer.start()
     app.state.consumer = consumer
+    # Composition only: US-D3.T3 decides when an authorized notification is
+    # delivered. Creating the adapter here keeps SMTP optional and lazy.
+    app.state.smtp_provider = SMTPProvider.from_environment()
     try:
         yield
     finally:
