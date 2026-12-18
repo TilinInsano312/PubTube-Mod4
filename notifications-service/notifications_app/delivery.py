@@ -102,6 +102,7 @@ class DeliveryResult:
     error_class: DeliveryErrorClass | None = None
     error_code: str | None = None
     smtp_code: int | None = None
+    retry_after_seconds: float | None = None
     provider_message_id: str | None = None
 
     @property
