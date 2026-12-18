@@ -356,6 +356,7 @@ services:
     networks:
       - module4-internal
       - messaging-internal
+      - smtp-egress
     depends_on:
       module4-db:
         condition: service_healthy
@@ -595,6 +596,8 @@ networks:
     internal: true
   module4-internal:
     internal: true
+  smtp-egress:
+    internal: false
   pubtube-network:
     name: pubtube-network
   module1-internal:
