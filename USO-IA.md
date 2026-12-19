@@ -23,8 +23,37 @@
   entre módulos a partir de dobles locales.
 
 - Fecha: 2026-12-18.
-- Herramienta: OpenAI Codex.
+- Herramienta: OpenAI Codex (asistente de programación).
 - Tarea: US-D3.T2, adaptadores Slack y Discord, restricciones de destino,
   configuración, pruebas con HTTP simulado y documentación.
 - Alcance: adaptadores preparados para composición; no se atribuye a M2 un
   destinatario no presente en su contrato ni se afirma entrega real.
+
+- Fecha: 2026-12-18.
+- Herramienta: OpenCode, GPT-6 Luna (asistente de programación).
+- Tarea: continuar US-D3.T3, normalizador del comando M2, outbox multicanal,
+  dispatcher y pruebas de pipeline siguiendo ANALYZE → PLAN → IMPLEMENT →
+  VERIFY → REVIEW → DECIDE.
+- Validación: suite completa del servicio, 94 passed y 5 skipped; Ruff `E4,E7,E9,F`,
+  compilación Python, `git diff --check` y Compose local pasaron. Los skips cubren
+  integraciones sin dependencias/servicios configurados, incluido el smoke test
+  opt-in de Mailpit; Docker Desktop no estaba disponible para ejecutarlo ni para
+  levantar PostgreSQL/RabbitMQ desechables. Se usa destinatario sintético
+  `@localhost.test`, restringido al sink Mailpit local.
+- Alcance: implementación desacoplada. El ingestor exige una política de confianza
+  inyectada; no se conectó a RabbitMQ, no se configuró esa política ni un resolver
+  productivo, no se realizaron envíos y no se afirma integración T4 completa.
+
+- Fecha: 2026-12-18.
+- Herramienta: OpenCode, GPT-6 Luna (asistente de programación).
+- Tarea: iniciar US-D3.T4 en `feat/US-D3-T4-delivery-tests`, siguiendo
+  ANALYZE → PLAN → IMPLEMENT → VERIFY → REVIEW → DECIDE y los criterios del brief
+  del harness.
+- Alcance: Compose desechable con PostgreSQL/RabbitMQ/Mailpit y pruebas opt-in
+  para ACK después de commit, deduplicación, reintento/fallo permanente,
+  recuperación tras reinicio simulado y SMTP a Mailpit local. Contratos M2 y
+  destinatarios son fixtures, no integración productiva.
+- Validación: 94 passed, 8 skipped; Ruff `E4,E7,E9,F`, compilación, `git diff
+  --check` y `docker compose -f docker-compose.t4.yml -p pubtube-t4 --profile t4
+  config --quiet` pasaron. Las pruebas de servicios desechables no se ejecutaron
+  porque Docker Desktop no está disponible.
