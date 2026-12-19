@@ -1,8 +1,8 @@
-"""Authorized email-recipient resolution boundary.
+"""Authorized owner identity and email-recipient resolution boundaries.
 
-The notifications worker must resolve an address from a trusted source before
-constructing a delivery request. This module deliberately contains no HTTP or
-database client for M3; an integration owner supplies the implementation.
+The notifications worker must resolve an owner identity and, for email, an
+address from a trusted source before delivery. This module deliberately contains
+no HTTP or database client for M3; an integration owner supplies the implementation.
 """
 
 from __future__ import annotations
@@ -10,6 +10,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Protocol
 from uuid import UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedDeliveryIdentity:
+    """Owner identity authorized for a delivery channel that needs no email."""
+
+    user_id: UUID
+    source: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.user_id, UUID):
+            raise TypeError("user_id must be a UUID")
+        if not self.source or "\r" in self.source or "\n" in self.source:
+            raise ValueError("source must be a non-empty safe value")
 
 
 @dataclass(frozen=True, slots=True)

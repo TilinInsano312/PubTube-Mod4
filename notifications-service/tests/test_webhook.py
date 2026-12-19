@@ -12,6 +12,7 @@ from notifications_app.delivery import (
     NotificationMessage,
 )
 from notifications_app.recipients import AuthorizedRecipient
+from notifications_app.recipients import AuthorizedDeliveryIdentity
 from notifications_app.webhook import (
     StaticWebhookDestinationResolver,
     WebhookConfig,
@@ -59,6 +60,34 @@ def test_success_payload_and_interface(platform, code):
 def test_disabled_and_no_authorization():
     assert run("discord", enabled=False)[0].status is DeliveryStatus.DISABLED
     assert run("discord", resolver=False)[0].error_class is DeliveryErrorClass.UNAUTHORIZED
+
+
+def test_webhook_delivery_needs_owner_identity_but_not_an_email_address():
+    owner = uuid4()
+    message = NotificationMessage(
+        AuthorizedDeliveryIdentity(owner, "authorized-user-source"),
+        "publish.completed",
+        "Published",
+        correlation_id="corr-no-email",
+    )
+    seen = []
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: (seen.append(request), httpx.Response(204))[1])
+    )
+    config = WebhookConfig(True, URLS["discord"], "")
+    resolver = StaticWebhookDestinationResolver({(owner, "discord"): URLS["discord"]})
+    provider = WebhookProvider("discord", config, resolver, client)
+
+    async def go():
+        try:
+            return await provider.deliver(message)
+        finally:
+            await client.aclose()
+
+    result = asyncio.run(go())
+
+    assert result.status is DeliveryStatus.SENT
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize("url", ["http://discord.com/api/webhooks/1/2", "https://127.0.0.1/api/webhooks/1/2",

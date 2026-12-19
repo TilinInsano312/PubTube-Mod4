@@ -1,6 +1,6 @@
 """Common notification-delivery port and value objects.
 
-SMTP and a future webhook adapter implement the same asynchronous port. The
+SMTP and webhook adapters implement the same asynchronous port. The
 port returns one result per attempt; retry and durable idempotency policies stay
 in the notification worker, not in the transport adapter.
 """
@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol, Sequence, runtime_checkable
 
-from .recipients import AuthorizedRecipient
+from .recipients import AuthorizedDeliveryIdentity, AuthorizedRecipient
 
 
 class DeliveryValidationError(ValueError):
@@ -45,7 +45,7 @@ class EmailAttachment:
 class NotificationMessage:
     """A fully authorized message ready for a delivery adapter."""
 
-    recipient: AuthorizedRecipient
+    recipient: AuthorizedRecipient | AuthorizedDeliveryIdentity
     subject: str
     text_body: str | None = None
     html_body: str | None = None
@@ -54,8 +54,8 @@ class NotificationMessage:
     event_id: str | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.recipient, AuthorizedRecipient):
-            raise DeliveryValidationError("recipient must be resolved and authorized")
+        if not isinstance(self.recipient, (AuthorizedRecipient, AuthorizedDeliveryIdentity)):
+            raise DeliveryValidationError("recipient identity must be resolved and authorized")
         if not isinstance(self.subject, str) or not self.subject.strip():
             raise DeliveryValidationError("subject must not be empty")
         if "\r" in self.subject or "\n" in self.subject:
