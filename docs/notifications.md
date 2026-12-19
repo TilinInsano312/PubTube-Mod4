@@ -233,3 +233,24 @@ y ejecutar `pytest -q tests/test_webhook.py`. Usan `httpx.MockTransport`, sin
 salida a canales reales. Una prueba real opcional requiere una URL autorizada
 inyectada por entorno, un resolver propietario aprobado y un mensaje de prueba
 sin datos privados; nunca se ejecuta en CI.
+
+## Entregas persistentes por canal
+
+Cuando se habilita el consumidor, el servicio registra las entregas externas en
+la misma transacción que la notificación. Se reutilizan los proveedores SMTP y
+webhook de esta guía. El resolver de eventos vigente sigue determinando si el
+evento produce una notificación y quién es su propietario.
+
+Configurar `NOTIFICATIONS_DELIVERY_DESTINATIONS` como JSON mediante el entorno
+de despliegue. Cada clave es un UUID de usuario autorizado. Ejemplo ficticio:
+
+```json
+{"84f5ce4a-47c7-47b9-b38d-8f05a1bade2f":{"email":"cuenta@example.test","webhooks":["discord"]}}
+```
+
+La lista `webhooks` autoriza los destinos Slack o Discord ya configurados en el
+proveedor. Un usuario sin autorización para el canal no recibe una entrega.
+El worker reintenta fallos transitorios hasta tres intentos totales y respeta
+el tiempo de espera indicado por el proveedor. Una entrega confirmada no se
+repite por el fallo de otro canal. Una caída entre la aceptación externa y el
+commit puede producir una reentrega.
