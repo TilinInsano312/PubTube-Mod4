@@ -354,6 +354,7 @@ services:
     networks:
       - module4-internal
       - messaging-internal
+      - notifications-egress
     depends_on:
       module4-db:
         condition: service_healthy
@@ -604,6 +605,8 @@ networks:
     internal: true
   module4-internal:
     internal: true
+  notifications-egress:
+    internal: false
   pubtube-network:
     name: pubtube-network
   module1-internal:
