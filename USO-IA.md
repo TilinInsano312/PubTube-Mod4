@@ -21,3 +21,10 @@
   correos por UUID, los límites del proveedor elegido, la configuración de la
   VPS y las garantías de duplicados/reintentos. No se declara integración real
   entre módulos a partir de dobles locales.
+
+- Fecha: 2026-12-18.
+- Herramienta: OpenAI Codex.
+- Tarea: US-D3.T2, adaptadores Slack y Discord, restricciones de destino,
+  configuración, pruebas con HTTP simulado y documentación.
+- Alcance: adaptadores preparados para composición; no se atribuye a M2 un
+  destinatario no presente en su contrato ni se afirma entrega real.
