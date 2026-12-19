@@ -14,20 +14,31 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .consumer import consumer_from_environment
+from .delivery import delivery_from_environment
 from .repository import NotificationRepository
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    delivery = delivery_from_environment()
     consumer = consumer_from_environment()
+    stop = asyncio.Event()
     if consumer:
+        if delivery:
+            consumer.delivery_channels = tuple(delivery.senders)
         await consumer.start()
     app.state.consumer = consumer
+    worker = asyncio.create_task(delivery.run(stop)) if delivery else None
     try:
         yield
     finally:
-        if consumer:
-            await consumer.close()
+        try:
+            if consumer:
+                await consumer.close()
+        finally:
+            stop.set()
+            if worker:
+                await worker
 
 
 app = FastAPI(title="PubTube Notifications", lifespan=lifespan)
