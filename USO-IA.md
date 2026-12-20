@@ -28,3 +28,7 @@
   configuración, pruebas con HTTP simulado y documentación.
 - Alcance: adaptadores preparados para composición; no se atribuye a M2 un
   destinatario no presente en su contrato ni se afirma entrega real.
+
+## US-D9 (2026-12-19)
+
+Se utilizó asistencia de IA para inspeccionar contratos M3/M4, implementar reportes PDF, persistencia, scheduler, Gateway, UI y pruebas. Se verificaron cambios con pytest, Ruff, npm, Docker Compose y PostgreSQL/Mailpit desechables; el informe de limitaciones está en `docs/reports.md`. La revisión humana y los PR siguen pendientes.

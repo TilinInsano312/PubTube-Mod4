@@ -28,6 +28,13 @@ def dashboard_proxy(monkeypatch):
 
     async def handler(request):
         observed.append(request)
+        if request.url.path == "/api/reports/pdf":
+            return httpx.Response(200, content=b"%PDF-1.4\nfixture\n%%EOF", headers={
+                "Content-Type": "application/pdf",
+                "Content-Disposition": 'attachment; filename="report.pdf"',
+                "Cache-Control": "no-store",
+                "X-Correlation-Id": request.headers.get("X-Correlation-Id", ""),
+            })
         if request.url.params.get("failure") == "timeout":
             raise httpx.ReadTimeout("private connection", request=request)
         if request.url.params.get("failure") == "connect":
@@ -86,6 +93,19 @@ def test_proxy_preserves_filters_and_correlation(dashboard_proxy):
     assert observed[0].url.params["from"] == "2026-10-01"
     assert observed[0].url.params["to"] == "2026-10-05"
     assert observed[0].headers["X-Correlation-Id"] == "dashboard-proxy"
+
+
+def test_report_proxy_preserves_pdf_bytes_and_headers(dashboard_proxy):
+    client, observed = dashboard_proxy
+    response = client.get("/api/reports/pdf?from=2026-12-01&state=published",
+                          headers={"X-Correlation-Id": "report-proxy"})
+    assert response.status_code == 200
+    assert response.content == b"%PDF-1.4\nfixture\n%%EOF"
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == 'attachment; filename="report.pdf"'
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-correlation-id"] == "report-proxy"
+    assert observed[0].url.params["state"] == "published"
 
 
 @pytest.mark.parametrize("status", [422, 500, 503, 504])
