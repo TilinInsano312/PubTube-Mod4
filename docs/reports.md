@@ -68,4 +68,4 @@ Con entorno Python de Dashboard: `pytest dashboard-api/tests`; para integración
 
 ### Evidencia sintética
 
-[`examples/reports/us-d9-sample.pdf`](../examples/reports/us-d9-sample.pdf) contiene 75 publicaciones inventadas, cuatro páginas A4, texto español y una tabla multipágina. No incluye datos de usuarios reales.
+[`examples/reports/us-d9-sample.pdf`](../examples/reports/us-d9-sample.pdf) contiene 75 publicaciones inventadas, tres páginas A4, texto español y una tabla multipágina. No incluye datos de usuarios reales.
