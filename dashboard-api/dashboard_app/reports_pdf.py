@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID
@@ -29,6 +29,17 @@ _FONT = Path(rl_config.TTFSearchPath[0]) / "Vera.ttf"
 if not _FONT.exists():
     _FONT = Path(__import__("reportlab").__file__).parent / "fonts" / "Vera.ttf"
 pdfmetrics.registerFont(TTFont("PubTubeVera", str(_FONT)))
+
+
+def _display_time(value: datetime | str | None) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return "—"
+    return value.astimezone(UTC).strftime("%d-%m-%Y %H:%M UTC")
 
 
 def render_report(
@@ -69,7 +80,7 @@ def render_report(
         else "Detallado: publicaciones autorizadas incluidas."
     )
     story.append(Paragraph(mode, body))
-    period = f"{from_at.isoformat() if from_at else 'Inicio disponible'} — {to_at.isoformat() if to_at else 'Actualidad'}"
+    period = f"{_display_time(from_at) if from_at else 'Inicio disponible'} — {_display_time(to_at) if to_at else 'Actualidad'}"
     story.extend(
         [
             Paragraph("Período: " + escape(period), body),
@@ -195,9 +206,13 @@ def render_report(
                 values = [
                     row.get("publication_id", ""),
                     row.get("content_id", ""),
-                    row.get("state", ""),
-                    row.get("scheduled_at", ""),
-                    row.get("published_at") or "—",
+                    {
+                        "scheduled": "Programada",
+                        "published": "Exitosa",
+                        "failed": "Fallida",
+                    }.get(row.get("state"), "—"),
+                    _display_time(row.get("scheduled_at")),
+                    _display_time(row.get("published_at")),
                 ]
                 data.append(
                     [Paragraph(escape(str(value))[:220], cell) for value in values]

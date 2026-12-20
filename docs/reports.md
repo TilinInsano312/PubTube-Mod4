@@ -65,3 +65,7 @@ Con entorno Python de Dashboard: `pytest dashboard-api/tests`; para integración
 - El detalle depende de la sincronización real de la proyección (#33); el modo HTTP solo produce resumen.
 - Si el PDF supera los límites sincrónicos, la API devuelve 422. Falta un flujo asíncrono de exportación directa.
 - Falta revisión, CI de los PR, merge, despliegue y validación E2E productiva.
+
+### Evidencia sintética
+
+[`examples/reports/us-d9-sample.pdf`](../examples/reports/us-d9-sample.pdf) contiene 75 publicaciones inventadas, cuatro páginas A4, texto español y una tabla multipágina. No incluye datos de usuarios reales.
