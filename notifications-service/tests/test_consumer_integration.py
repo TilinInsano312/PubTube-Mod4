@@ -1,15 +1,14 @@
 """Optional broker + database test. Use only disposable infrastructure."""
 import asyncio
 import os
-from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
 import aio_pika
-import psycopg
 import pytest
 
 from notifications_app.consumer import NotificationConsumer
+from notifications_app.migrate import migrate
 from notifications_app.repository import NotificationInput, NotificationRepository
 
 
@@ -23,11 +22,7 @@ def test_real_broker_to_postgres():
         pytest.fail("integration tests require the dedicated m4_isolated_test database")
     if urlparse(broker).hostname not in {"localhost", "127.0.0.1", "rabbit", "rabbitmq"}:
         pytest.fail("integration tests require an isolated RabbitMQ host")
-    migration = (Path(__file__).parents[1] / "notifications_app/migrations/001_notifications.sql").read_text()
-    migration = migration.replace("CREATE TABLE notifications", "CREATE TABLE IF NOT EXISTS notifications")
-    migration = migration.replace("CREATE INDEX notifications", "CREATE INDEX IF NOT EXISTS notifications")
-    with psycopg.connect(database) as connection:
-        connection.execute(migration)
+    migrate(database)
 
     async def run():
         uid = uuid4().hex

@@ -14,6 +14,8 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .consumer import consumer_from_environment
+from .delivery_destinations import ConfiguredDestinations
+from .delivery_worker import DeliveryWorker
 from .repository import NotificationRepository
 from .smtp import SMTPProvider
 from .webhook import WebhookConfig, WebhookProvider
@@ -22,20 +24,39 @@ from .webhook import WebhookConfig, WebhookProvider
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     consumer = consumer_from_environment()
-    if consumer:
-        await consumer.start()
     app.state.consumer = consumer
-    # Composition only: US-D3.T3 decides when an authorized notification is
-    # delivered. Creating the adapter here keeps SMTP optional and lazy.
     app.state.smtp_provider = SMTPProvider.from_environment()
     webhook_config = WebhookConfig.from_env()
-    app.state.discord_provider = WebhookProvider("discord", webhook_config)
-    app.state.slack_provider = WebhookProvider("slack", webhook_config)
+    destinations = ConfiguredDestinations(
+        json.loads(os.getenv("NOTIFICATIONS_DELIVERY_DESTINATIONS") or "{}"), webhook_config,
+    )
+    app.state.discord_provider = WebhookProvider("discord", webhook_config, destinations)
+    app.state.slack_provider = WebhookProvider("slack", webhook_config, destinations)
+    senders = {}
+    if app.state.smtp_provider.enabled:
+        senders["email"] = app.state.smtp_provider
+    if webhook_config.enabled:
+        for platform in ("discord", "slack"):
+            if getattr(webhook_config, f"{platform}_url"):
+                senders[platform] = getattr(app.state, f"{platform}_provider")
+    stop = asyncio.Event()
+    worker = None
+    if consumer:
+        consumer.delivery_channels = tuple(senders)
+        await consumer.start()
+        if senders:
+            delivery = DeliveryWorker(consumer.repository.database_url, senders, destinations)
+            worker = asyncio.create_task(delivery.run(stop))
     try:
         yield
     finally:
-        if consumer:
-            await consumer.close()
+        try:
+            if consumer:
+                await consumer.close()
+        finally:
+            stop.set()
+            if worker:
+                await worker
 
 
 app = FastAPI(title="PubTube Notifications", lifespan=lifespan)

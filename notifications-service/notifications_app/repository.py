@@ -36,7 +36,7 @@ class NotificationRepository:
     def __init__(self, database_url: str):
         self.database_url = database_url
 
-    def store(self, notification: NotificationInput) -> bool:
+    def store(self, notification: NotificationInput, *, delivery_channels: tuple[str, ...] = ()) -> bool:
         """Store a delivery; return False if this event/recipient already exists.
 
         The caller must acknowledge its message only after this call succeeds.
@@ -55,7 +55,15 @@ class NotificationRepository:
                     (uuid4(), notification.event_id, notification.recipient,
                      notification.channel, notification.subject, notification.body),
                 )
-                return cursor.fetchone() is not None
+                row = cursor.fetchone()
+                if row is None:
+                    return False
+                for channel in delivery_channels:
+                    cursor.execute(
+                        "INSERT INTO notification_deliveries (notification_id, channel) VALUES (%s, %s)",
+                        (row[0], channel),
+                    )
+                return True
 
     def stream_after(self, recipient: UUID, last_id: UUID | None, limit: int = 100) -> list[Notification]:
         """Read a durable page after an owner-scoped notification cursor."""

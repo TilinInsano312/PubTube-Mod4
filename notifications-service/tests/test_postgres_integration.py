@@ -1,12 +1,11 @@
 """Optional integration tests against an explicitly disposable PostgreSQL database."""
 import os
-from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
-import psycopg
 import pytest
 
+from notifications_app.migrate import migrate
 from notifications_app.repository import NotificationInput, NotificationRepository
 
 
@@ -18,14 +17,8 @@ def repository():
     parsed = urlparse(url)
     if parsed.path != "/m4_isolated_test" or parsed.hostname not in {"localhost", "127.0.0.1"}:
         pytest.fail("integration tests require the dedicated m4_isolated_test database")
-    migration = Path(__file__).parents[1] / "notifications_app/migrations/001_notifications.sql"
-    sql = migration.read_text().replace("CREATE TABLE notifications", "CREATE TABLE IF NOT EXISTS notifications")
-    sql = sql.replace("CREATE INDEX notifications", "CREATE INDEX IF NOT EXISTS notifications")
-    stream_migration = Path(__file__).parents[1] / "notifications_app/migrations/002_notification_stream.sql"
-    with psycopg.connect(url) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(sql)
-            cursor.execute(stream_migration.read_text())
+    migrate(url)
+
     return NotificationRepository(url)
 
 

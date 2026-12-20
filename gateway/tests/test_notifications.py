@@ -74,7 +74,7 @@ def repository():
         pytest.fail("Refusing to truncate a database without a test-specific name")
     migrate(DB_URL)
     with psycopg.connect(DB_URL) as connection:
-        connection.execute("TRUNCATE notifications")
+        connection.execute("TRUNCATE notification_deliveries, notifications")
     return NotificationRepository(DB_URL)
 
 

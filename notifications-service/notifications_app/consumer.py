@@ -77,6 +77,7 @@ class NotificationConsumer:
                  retry_exchange: str = "pubtube.events.retry", dlq_exchange: str = "pubtube.events.dlq",
                  reconnect_seconds: float = 5):
         self.url, self.queue, self.repository, self.resolver = url, queue, repository, resolver
+        self.delivery_channels: tuple[str, ...] = ()
         self.prefetch, self.max_attempts = prefetch, max_attempts
         self.retry_exchange_name, self.dlq_exchange_name = retry_exchange, dlq_exchange
         self.reconnect_seconds = reconnect_seconds
@@ -118,7 +119,10 @@ class NotificationConsumer:
                 await self._retry(message, permanent=True)
                 return
             # A blocking connection must not block RabbitMQ heartbeats.
-            await asyncio.to_thread(self.repository.store, notification)
+            if self.delivery_channels:
+                await asyncio.to_thread(self.repository.store, notification, delivery_channels=self.delivery_channels)
+            else:
+                await asyncio.to_thread(self.repository.store, notification)
             await message.ack()
         except Exception as exc:
             logger.error("Notification processing failed", extra={"correlationId": event.correlationId, "error_type": type(exc).__name__})
