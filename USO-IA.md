@@ -32,3 +32,16 @@
 ## US-D9 (2026-12-19)
 
 Se utilizó asistencia de IA para inspeccionar contratos M3/M4, implementar reportes PDF, persistencia, scheduler, Gateway, UI y pruebas. Se verificaron cambios con pytest, Ruff, npm, Docker Compose y PostgreSQL/Mailpit desechables; el informe de limitaciones está en `docs/reports.md`. La revisión humana y los PR siguen pendientes.
+
+- Fecha: 2026-12-20.
+- Herramienta: OpenCode, GPT-6 Luna (asistente de programación).
+- Tarea: alinear los cambios US-D3.T3/T4 con las versiones de worker, migración
+  y persistencia ya integradas en `develop`, retirando la implementación
+  duplicada del outbox y su política de retry.
+- Cambios: se conservaron las plantillas T3 y se adaptaron las pruebas T4 al
+  `NotificationConsumer`, `NotificationRepository` y `DeliveryWorker` existentes.
+  Se corrigió la cola temporal para RabbitMQ 4 y la conectividad de loopback
+  para Docker Desktop. No se habilitó un resolver productivo M2/M3.
+- Validación local con PostgreSQL, RabbitMQ 4 y Mailpit desechables: 66 passed;
+  Ruff `E4,E7,E9,F` y configuración de Compose pasaron. El stack temporal se
+  retiró al finalizar.
