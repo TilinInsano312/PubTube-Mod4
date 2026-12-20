@@ -203,11 +203,12 @@ def test_module_routes_preserve_method_path_and_query(
 ) -> None:
     client, observed = routing_client
 
+    authorization = f"Bearer {create_token()}"
     response = client.request(
         method,
         path,
         headers={
-            "Authorization": f"Bearer {create_token()}",
+            "Authorization": authorization,
             "X-Correlation-Id": "route-correlation-id",
         },
         content=b'{"contentId":"content-123"}' if method != "GET" else None,
@@ -219,8 +220,20 @@ def test_module_routes_preserve_method_path_and_query(
     assert len(observed) == 1
     assert observed[0].method == method
     assert str(observed[0].url) == expected_url
-    assert observed[0].headers["Authorization"].startswith("Bearer ")
+    assert observed[0].headers["Authorization"] == authorization
     assert observed[0].headers["X-Correlation-Id"] == "route-correlation-id"
+
+
+def test_content_upload_requires_valid_session_before_forwarding(routing_client, monkeypatch):
+    client, observed = routing_client
+    monkeypatch.setattr(settings, "public_test_routes", False)
+    response = client.post(
+        "/api/content/init",
+        headers={"Authorization": "Bearer invalid", "X-User-Id": str(uuid4())},
+        json={"filename": "test.mp4"},
+    )
+    assert response.status_code == 401
+    assert observed == []
 
 
 def test_module_route_preserves_request_body(

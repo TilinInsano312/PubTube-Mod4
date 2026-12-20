@@ -26,6 +26,7 @@ services:
       pubtube.logs.module1: "true"
     environment:
       NODE_ENV: production
+      M3_AUTH_BASE_URL: "${M3_AUTH_BASE_URL:-http://module3-api:8000}"
       PORT: "8000"
       DATABASE_URL: "postgresql://${POSTGRES_USER:?POSTGRES_USER required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@db:5432/${POSTGRES_DB:?POSTGRES_DB required}"
       RABBITMQ_HOST: rabbitmq
