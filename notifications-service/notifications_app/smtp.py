@@ -188,6 +188,15 @@ class SMTPProvider(NotificationDelivery):
         """Attempt one message delivery without blocking the event loop."""
 
         correlation_id = message.correlation_id
+        if not isinstance(message.recipient, AuthorizedRecipient):
+            result = DeliveryResult(
+                status=DeliveryStatus.REJECTED,
+                correlation_id=correlation_id,
+                error_class=DeliveryErrorClass.UNAUTHORIZED,
+                error_code="email_recipient_not_authorized",
+            )
+            self._log_result("SMTP delivery rejected", result)
+            return result
         try:
             recipient_email = validate_email_address(message.recipient.email, field_name="recipient")
         except InvalidEmailAddress:

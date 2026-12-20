@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: [t4]
+    restart: "no"
+    environment:
+      POSTGRES_USER: m4test
+      POSTGRES_PASSWORD: m4test
+      POSTGRES_DB: m4_isolated_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${M4_T4_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [t4-internal]
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    profiles: [t4]
+    restart: "no"
+    environment:
+      RABBITMQ_DEFAULT_USER: m4test
+      RABBITMQ_DEFAULT_PASS: m4test
+    tmpfs:
+      - /var/lib/rabbitmq:uid=999,gid=999,mode=0750
+    ports:
+      - "127.0.0.1:${M4_T4_RABBIT_PORT:-5679}:5672"
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    networks: [t4-internal]
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    profiles: [t4]
+    restart: "no"
+    ports:
+      - "127.0.0.1:${M4_T4_MAILPIT_SMTP_PORT:-1026}:1025"
+      - "127.0.0.1:${M4_T4_MAILPIT_UI_PORT:-8026}:8025"
+    networks: [t4-internal]
+
+networks:
+  t4-internal:
+    # Host-run pytest needs the loopback-only published ports below. The stack
+    # uses disposable data and credentials; do not attach production services.
+    internal: false

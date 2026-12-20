@@ -17,7 +17,7 @@ from notifications_app.delivery import (
     NotificationMessage,
     EmailAttachment,
 )
-from notifications_app.recipients import AuthorizedRecipient, StaticRecipientResolver
+from notifications_app.recipients import AuthorizedDeliveryIdentity, AuthorizedRecipient, StaticRecipientResolver
 from notifications_app.smtp import SMTPConfig, SMTPConfigurationError, SMTPProvider
 
 
@@ -235,6 +235,19 @@ def test_unresolved_recipient_cannot_be_sent_even_if_it_looks_like_an_email():
 
     assert result.status is DeliveryStatus.REJECTED
     assert result.error_class is DeliveryErrorClass.UNAUTHORIZED
+    assert not FakeSMTP.instances
+
+
+def test_email_delivery_requires_email_specific_authorization():
+    result = run(
+        provider().deliver(
+            message(recipient=AuthorizedDeliveryIdentity(uuid4(), "authorized-owner-source"))
+        )
+    )
+
+    assert result.status is DeliveryStatus.REJECTED
+    assert result.error_class is DeliveryErrorClass.UNAUTHORIZED
+    assert result.error_code == "email_recipient_not_authorized"
     assert not FakeSMTP.instances
 
 

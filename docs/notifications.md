@@ -72,7 +72,7 @@ solo la biblioteca estándar (`smtplib`, `email` y `asyncio`). La interfaz
 implementar el mismo puerto. Cada llamada hace un único intento: el adaptador
 no aplica backoff ni reintentos, y devuelve `result.retryable` junto con la
 clasificación `transient`, `permanent`, `authentication` o `configuration` para
-que US-D3.T3 mantenga una sola política de reintentos.
+que el `DeliveryWorker` aplique la política única de reintentos.
 
 Antes de crear el mensaje, el worker debe resolver el UUID con
 `AuthorizedEmailResolver` (`recipients.py`). El resolver debe devolver un
@@ -153,9 +153,10 @@ Se puede usar un relay con plan gratuito vigente, por ejemplo [Brevo SMTP](https
   no que llegó al buzón. Si se pierde la respuesta después de `DATA`, repetir
   puede generar un duplicado: el comportamiento real es como máximo
   *at-least-once* para el intento del proveedor.
-- US-D3.T3 debe persistir el estado por evento, destinatario y canal antes de
-  confirmar RabbitMQ, coordinar su política de reintentos con `retryable` y no
-  añadir una segunda capa de reintentos dentro de SMTP.
+- El consumidor vigente persiste la notificación y las filas de
+  `notification_deliveries` en una transacción antes de confirmar RabbitMQ. El
+  `DeliveryWorker` de `notifications-service` mantiene los estados y reintentos
+  por canal; los adaptadores SMTP/webhook hacen un solo intento por llamada.
 - La resolución real de correo por UUID sigue pendiente de un contrato
   autorizado entre M3/M4. `GET /api/auth/me` sirve para la cuenta autenticada,
   pero no se usa como consulta arbitraria desde el worker y M4 no consulta la
@@ -204,13 +205,14 @@ Para reproducir, desde `notifications-service/` ejecutar `pytest -q tests/test_c
 
 `WebhookProvider` implementa el mismo puerto asíncrono `NotificationDelivery` y
 retorna `DeliveryResult`. Se crea en el ciclo de vida de notifications-service,
-sin consumidor AMQP adicional ni envío automático al persistir. US-D3.T3 puede
-incorporar plantillas, estados por canal y una política única de reintentos.
-Cada llamada hace un solo intento. 200/204 indican aceptación HTTP; 429 y 5xx
-son transitorios; 400/404/redirecciones son permanentes; 401/403 son fallos de
-autenticación. El adaptador no sigue redirecciones ni registra cuerpos o URLs.
-`Retry-After` corresponde a la futura política central de reintentos; este
-adaptador no espera ni reintenta. La aceptación HTTP no garantiza lectura humana.
+sin aplicar reintentos dentro del adaptador. La integración de entregas por canal
+que ya existe en `develop` usa el consumidor y `DeliveryWorker` existentes para
+persistir el estado y efectuar envíos cuando se habilita la configuración. Cada
+llamada del adaptador hace un solo intento. 200/204 indican aceptación HTTP;
+429 y 5xx son transitorios; 400/404/redirecciones son permanentes; 401/403 son
+fallos de autenticación. El adaptador no sigue redirecciones ni registra cuerpos
+o URLs. `Retry-After` lo procesa el worker; el adaptador no espera ni reintenta.
+La aceptación HTTP no garantiza lectura humana.
 
 Variables en `.env` local o secretos de VPS: `WEBHOOK_ENABLED=false`,
 `DISCORD_WEBHOOK_URL`, `SLACK_WEBHOOK_URL`, `WEBHOOK_TIMEOUT_SECONDS=10`.
@@ -219,7 +221,9 @@ su URL solo en secretos de despliegue. Cada proveedor se desactiva dejando
 vacía su propia URL. El servicio arranca con ambos vacíos. Se exigen HTTPS,
 hosts oficiales y ruta de webhook; la URL de destino debe coincidir exactamente
 con la configurada. El resolver debe acreditar propietario y destino antes de
-llamar a `deliver`. No hay resolver productivo ni destino global implícito:
+llamar a `deliver`. `ConfiguredDestinations` aplica una allowlist configurada
+por operador; no consulta M3 ni constituye un contrato automático de identidad.
+No hay destino global implícito:
 los eventos privados, incluidos `publish.scheduled`, `publish.completed`,
 `publish.failed` y solicitudes de M2, no se envían hasta que exista un contrato
 de destinatarios autorizado. El `type` lógico del sobre AMQP se mantiene
@@ -254,3 +258,52 @@ El worker reintenta fallos transitorios hasta tres intentos totales y respeta
 el tiempo de espera indicado por el proveedor. Una entrega confirmada no se
 repite por el fallo de otro canal. Una caída entre la aceptación externa y el
 commit puede producir una reentrega.
+
+## US-D3.T3 · Plantillas de publicación
+
+`notifications_app/templates.py` proporciona plantillas deterministas para
+`publish.scheduled`, `publish.completed` y `publish.failed`. Escapa los campos
+para HTML, valida los campos requeridos y no incluye el `reason` libre de un
+evento fallido. No resuelve destinatarios ni establece la procedencia de un
+evento.
+
+Las plantillas son una pieza reutilizable, pero el resolver de eventos de
+producción aún debe decidir cuándo generar `NotificationInput` y cómo usar estas
+plantillas. La composición vigente del worker, la migración
+`003_external_delivery.sql` y la política de reintentos son las que ya existen
+en `develop`; no se debe desplegar una segunda outbox ni una segunda política
+de retries.
+
+## US-D3.T4 · Pruebas locales con servicios desechables
+
+`docker-compose.t4.yml` levanta PostgreSQL, RabbitMQ 4 y Mailpit con datos
+temporales y credenciales sintéticas. Los puertos se publican solo en loopback.
+La red del stack es bridge (no `internal`) para que Docker Desktop permita que
+pytest ejecutado en el host acceda a esos puertos; por tanto, el stack puede
+tener salida de red. No conectar datos ni credenciales productivas.
+
+Desde la raíz, iniciar los servicios y ejecutar la suite desde
+`notifications-service` en PowerShell:
+
+```powershell
+docker compose -f docker-compose.t4.yml -p pubtube-t4 --profile t4 up -d --wait
+
+$env:M4_TEST_DATABASE_URL = "postgresql://m4test:m4test@127.0.0.1:55432/m4_isolated_test"
+$env:M4_TEST_RABBIT_URL = "amqp://m4test:m4test@127.0.0.1:5679/"
+$env:M4_MAILPIT_TEST_ENABLED = "true"
+$env:M4_MAILPIT_SMTP_HOST = "127.0.0.1"
+$env:M4_MAILPIT_SMTP_PORT = "1026"
+Set-Location notifications-service
+python -m pytest -q
+Set-Location ..
+
+docker compose -f docker-compose.t4.yml -p pubtube-t4 --profile t4 down --remove-orphans
+```
+
+La prueba RabbitMQ declara una cola exclusiva y autoeliminable compatible con
+RabbitMQ 4, publica dos veces un evento sintético y comprueba deduplicación y
+persistencia PostgreSQL antes del ACK. Las pruebas del worker cubren fallo
+transitorio, fallo permanente, recuperación del estado de retry al recrear el
+worker y SMTP aceptado por Mailpit. Usan el worker y esquema ya integrados en
+`develop`; no prueban un resolver M2/M3 productivo ni la entrega a proveedores
+externos.
