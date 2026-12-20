@@ -41,7 +41,7 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         response = await self._authenticate(request, call_next)
-        if path in {"/api/content", "/api/dashboard"} or path.startswith("/api/auth/"):
+        if path in {"/api/content", "/api/dashboard"} or path.startswith(("/api/auth/", "/api/reports/")):
             response.headers["Cache-Control"] = "no-store"
         return response
 

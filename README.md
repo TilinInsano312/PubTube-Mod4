@@ -76,3 +76,7 @@ Las decisiones de arquitectura vigentes están registradas en [`adr/`](adr/): [p
 ### Notificaciones de usuario
 
 El Gateway enruta `GET /api/notifications` al servicio independiente de notificaciones para usuarios autenticados, con filtro opcional `unreadOnly`. La configuración de PostgreSQL propio, migraciones, ejemplos HTTP y la interfaz para el suscriptor están en [docs/notifications.md](docs/notifications.md).
+
+## Informes PDF (US-D9)
+
+El Dashboard API genera PDF y conserva programaciones e historial en PostgreSQL M4. Consulte [docs/reports.md](docs/reports.md) para API, configuración, demo y límites de integración.

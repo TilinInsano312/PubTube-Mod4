@@ -209,3 +209,41 @@ class PublicationProjection:
             connection.execute("SELECT 1 FROM m4_dashboard_sync LIMIT 1")
             connection.execute("SELECT 1 FROM m4_publications LIMIT 1")
             connection.execute("SELECT 1 FROM m4_publication_events LIMIT 1")
+
+    def report_snapshot(self, owner_id: str, *, from_at: datetime | None, to_at: datetime | None,
+                        state: State | None, max_rows: int) -> tuple[dict[str, int], list[dict]]:
+        """Read counts and every detail row from one ready, repeatable-read snapshot."""
+        if not owner_id or max_rows < 1:
+            raise ValueError('invalid report scope')
+        clauses = ['owner_id = %s']
+        args: list = [owner_id]
+        if from_at is not None:
+            clauses.append('scheduled_at >= %s')
+            args.append(from_at)
+        if to_at is not None:
+            clauses.append('scheduled_at <= %s')
+            args.append(to_at)
+        if state is not None:
+            if state not in ('scheduled', 'published', 'failed'):
+                raise ValueError('invalid state')
+            clauses.append('state = %s')
+            args.append(state)
+        where = ' AND '.join(clauses)
+        with psycopg.connect(self.database_url, row_factory=dict_row) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                cursor.execute('SELECT state FROM m4_dashboard_sync WHERE owner_id = %s', (owner_id,))
+                sync = cursor.fetchone()
+                if sync is None or sync['state'] != 'ready':
+                    raise ProjectionNotReady(sync['state'] if sync else 'unsynchronized')
+                cursor.execute('SELECT state, count(*) AS total FROM m4_publications WHERE ' + where + ' GROUP BY state', args)
+                counts = {'scheduled': 0, 'published': 0, 'failed': 0}
+                counts.update({row['state']: row['total'] for row in cursor.fetchall()})
+                if sum(counts.values()) > max_rows:
+                    raise OverflowError('REPORT_ROWS_LIMIT')
+                cursor.execute('SELECT publication_id, content_id, state, scheduled_at, published_at FROM m4_publications WHERE ' + where +
+                               ' ORDER BY scheduled_at DESC, publication_id LIMIT %s', [*args, max_rows + 1])
+                rows = cursor.fetchall()
+                if len(rows) > max_rows:
+                    raise OverflowError('REPORT_ROWS_LIMIT')
+                return counts, rows
