@@ -8,6 +8,10 @@ from .api.routes.metrics import router as metrics_router
 from .core.config import settings
 from .core.lifespan import lifespan
 from .middleware.correlation_id import CorrelationIdMiddleware
+from .api.permissions import (
+    AuthenticationRequired, PermissionDenied, authentication_required_response,
+    permission_denied_response,
+)
 from .middleware.jwt_auth import JWTAuthenticationMiddleware
 from .middleware.metrics import MetricsMiddleware
 from .middleware.rate_limit import RateLimitMiddleware
@@ -52,6 +56,9 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Protection", "X-Correlation-Id", "Traceparent", "Last-Event-ID"],
     expose_headers=["X-Correlation-Id", "X-Error-Origin"],
 )
+app.add_exception_handler(AuthenticationRequired, authentication_required_response)
+app.add_exception_handler(PermissionDenied, permission_denied_response)
+
 app.include_router(api_router)
 app.include_router(metrics_router)
 
