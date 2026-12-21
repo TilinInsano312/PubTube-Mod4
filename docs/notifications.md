@@ -252,6 +252,16 @@ de despliegue. Cada clave es un UUID de usuario autorizado. Ejemplo ficticio:
 {"84f5ce4a-47c7-47b9-b38d-8f05a1bade2f":{"email":"cuenta@example.test","webhooks":["discord"]}}
 ```
 
+Para un canal de equipo (por ejemplo un servidor de Discord donde deben llegar
+los avisos de cualquier usuario), usar la clave especial `"*"`:
+
+```json
+{"*":{"webhooks":["discord"]}}
+```
+
+`"*"` cubre a todo propietario sin entrada propia y nunca habilita email. Una
+entrada por UUID tiene prioridad sobre `"*"`.
+
 La lista `webhooks` autoriza los destinos Slack o Discord ya configurados en el
 proveedor. Un usuario sin autorización para el canal no recibe una entrega.
 El worker reintenta fallos transitorios hasta tres intentos totales y respeta
