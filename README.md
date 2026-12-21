@@ -73,6 +73,10 @@ Para que M1, M2 y M3 consulten los logs de sus APIs y del Gateway en la VPS hay 
 
 Las decisiones de arquitectura vigentes están registradas en [`adr/`](adr/): [pipeline CI/CD](adr/ADR-0007-pipeline-github-actions-ghcr.md), [despliegue en la VPS](adr/ADR-0008-despliegue-vps-compose-wud.md) y [acceso filtrado a logs](adr/ADR-0009-acceso-logs-dozzle.md).
 
+### Eventos reales por RabbitMQ
+
+El timeline en vivo, las notificaciones in-app y la respuesta a la saga de M2 se activan con [docs/rabbitmq-activacion.md](docs/rabbitmq-activacion.md).
+
 ### Notificaciones de usuario
 
 El Gateway enruta `GET /api/notifications` al servicio independiente de notificaciones para usuarios autenticados, con filtro opcional `unreadOnly`. La configuración de PostgreSQL propio, migraciones, ejemplos HTTP y la interfaz para el suscriptor están en [docs/notifications.md](docs/notifications.md).
