@@ -77,6 +77,16 @@ async def publish_now(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, path)
 
 
+@router.get("/publish", dependencies=[Depends(require_permission(Permission.PUBLISH_READ))])
+async def publication_history(
+    request: Request,
+    upstream_service: UpstreamService = Depends(get_upstream_service),
+) -> Response:
+    """Forward the paginated publication history; M3 limits it to the caller."""
+
+    return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, "/api/publish")
+
+
 @router.get("/publish/{publication_id}/status", dependencies=[Depends(require_permission(Permission.PUBLISH_READ))])
 async def publication_status(
     publication_id: str,

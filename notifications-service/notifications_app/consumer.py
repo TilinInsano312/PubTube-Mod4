@@ -9,7 +9,8 @@ import inspect
 import json
 import logging
 import os
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Protocol
 
 import aio_pika
@@ -18,6 +19,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from .repository import NotificationInput, NotificationRepository
 
 logger = logging.getLogger(__name__)
+
+# Saga contract with M2 (PubTube-Modulo2 ADR-0005): every m2.notify.requested
+# gets m4.team.notified or m4.notify.failed, without PII, on pubtube.events.
+NOTIFY_REQUESTED = "m2.notify.requested"
+TEAM_NOTIFIED = "m4.team.notified"
+NOTIFY_FAILED = "m4.notify.failed"
+EVENT_SOURCE = "module-4"
 
 
 class EventEnvelope(BaseModel):
@@ -75,12 +83,14 @@ class NotificationConsumer:
     def __init__(self, url: str, queue: str, repository: NotificationRepository,
                  resolver: RecipientResolver, prefetch: int = 10, max_attempts: int = 3,
                  retry_exchange: str = "pubtube.events.retry", dlq_exchange: str = "pubtube.events.dlq",
-                 reconnect_seconds: float = 5):
+                 reconnect_seconds: float = 5, events_exchange: str = "pubtube.events"):
         self.url, self.queue, self.repository, self.resolver = url, queue, repository, resolver
         self.delivery_channels: tuple[str, ...] = ()
         self.prefetch, self.max_attempts = prefetch, max_attempts
         self.retry_exchange_name, self.dlq_exchange_name = retry_exchange, dlq_exchange
         self.reconnect_seconds = reconnect_seconds
+        self.events_exchange_name = events_exchange
+        self.events_exchange = None
         self.connection = None
         self.channel = None
         self.retry_exchange = None
@@ -96,6 +106,7 @@ class NotificationConsumer:
             queue = await self.channel.get_queue(self.queue, ensure=True)
             self.retry_exchange = await self.channel.get_exchange(self.retry_exchange_name, ensure=True)
             self.dlq_exchange = await self.channel.get_exchange(self.dlq_exchange_name, ensure=True)
+            self.events_exchange = await self.channel.get_exchange(self.events_exchange_name, ensure=True)
             await queue.consume(self.handle, no_ack=False)
         except Exception:
             await self.connection.close()
@@ -116,6 +127,7 @@ class NotificationConsumer:
             notification = await self.resolver(event)
             if notification is None:
                 logger.warning("No authorized notification recipient; routing to DLQ", extra={"correlationId": event.correlationId})
+                await self._reply_failed(event, "RECIPIENT_NOT_RESOLVED")
                 await self._retry(message, permanent=True)
                 return
             # A blocking connection must not block RabbitMQ heartbeats.
@@ -123,10 +135,55 @@ class NotificationConsumer:
                 await asyncio.to_thread(self.repository.store, notification, delivery_channels=self.delivery_channels)
             else:
                 await asyncio.to_thread(self.repository.store, notification)
+            # Duplicates also get a reply: the saga may have re-sent the request.
+            await self._reply_notified(event, notification)
             await message.ack()
         except Exception as exc:
             logger.error("Notification processing failed", extra={"correlationId": event.correlationId, "error_type": type(exc).__name__})
             await self._retry(message)
+
+    async def _publish_event(self, event_type: str, cause: EventEnvelope, payload: dict[str, Any]) -> None:
+        if self.events_exchange is None:
+            raise RuntimeError("events exchange is not available")
+        envelope = {
+            "id": str(uuid.uuid4()), "type": event_type, "version": 1,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "correlationId": cause.correlationId, "causationId": cause.id,
+            "source": EVENT_SOURCE, "payload": payload,
+        }
+        outgoing = aio_pika.Message(
+            body=json.dumps(envelope).encode(), content_type="application/json",
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT, correlation_id=cause.correlationId,
+            message_id=envelope["id"], type=event_type, app_id=EVENT_SOURCE,
+        )
+        confirmed = await self.events_exchange.publish(outgoing, routing_key=event_type, mandatory=True)
+        if confirmed is False:
+            raise RuntimeError("broker did not confirm saga reply")
+
+    async def _reply_notified(self, event: EventEnvelope, notification: NotificationInput) -> None:
+        if event.type != NOTIFY_REQUESTED:
+            return
+        await self._publish_event(TEAM_NOTIFIED, event, {
+            "notificationId": event.payload.get("notificationId"),
+            "channel": notification.channel,
+            "recipientIds": [str(notification.recipient)],
+            "status": "stored",
+            "sentAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        })
+
+    async def _reply_failed(self, event: EventEnvelope, reason: str) -> None:
+        if event.type != NOTIFY_REQUESTED:
+            return
+        try:
+            await self._publish_event(NOTIFY_FAILED, event, {
+                "notificationId": event.payload.get("notificationId"),
+                "reason": reason,
+                "attempt": event.payload.get("attempt", 1),
+                "retryable": False,
+            })
+        except Exception as exc:
+            # The request still goes to the DLQ; the saga will time out instead.
+            logger.error("Unable to publish m4.notify.failed", extra={"correlationId": event.correlationId, "error_type": type(exc).__name__})
 
     async def _retry(self, message: aio_pika.IncomingMessage, permanent: bool = False) -> None:
         try:
@@ -170,4 +227,5 @@ def consumer_from_environment() -> NotificationConsumer | None:
         raise ValueError("prefetch, max attempts and reconnect seconds must be positive and finite")
     return NotificationConsumer(url, queue, NotificationRepository(db_url), resolver, prefetch, attempts,
                                 os.getenv("NOTIFICATIONS_RETRY_EXCHANGE", "pubtube.events.retry"),
-                                os.getenv("NOTIFICATIONS_DLQ_EXCHANGE", "pubtube.events.dlq"), reconnect_seconds)
+                                os.getenv("NOTIFICATIONS_DLQ_EXCHANGE", "pubtube.events.dlq"), reconnect_seconds,
+                                os.getenv("RABBITMQ_EXCHANGE", "pubtube.events"))

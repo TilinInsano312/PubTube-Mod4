@@ -9,7 +9,7 @@ falta de permiso. D8.2 aplica la dependencia a las rutas de la matriz.
 |---|---|---|---|
 | content:read | GET /content y GET /content/{content_path:path} para lecturas públicas de contenido autenticado | Sí | Sí |
 | content:write | POST /content, /content/init, /content/{id}/listo, /content/{id}/thumbnail y /content/upload/{session}/complete. PUT /content/{id}/metadata. GET /content/{session}/part/{part} y /content/upload/{session}/status | Sí | — |
-| publish:read | GET /publish/{id}/status | Sí | Sí |
+| publish:read | GET /publish y GET /publish/{id}/status | Sí | Sí |
 | publish:schedule | POST /publish/schedule | Sí | — |
 | publish:retry | POST /publish/{id}/now | Sí | — |
 | dashboard:read | GET /dashboard | Sí | Sí |

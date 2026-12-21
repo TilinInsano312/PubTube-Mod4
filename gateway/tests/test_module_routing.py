@@ -193,6 +193,11 @@ def routing_client(
             "/api/publish/publication-123/status",
             "http://module3.test/api/publish/publication-123/status",
         ),
+        (
+            "GET",
+            "/api/publish?state=failed&limit=20",
+            "http://module3.test/api/publish?state=failed&limit=20",
+        ),
     ],
 )
 def test_module_routes_preserve_method_path_and_query(
