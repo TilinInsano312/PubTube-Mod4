@@ -194,3 +194,89 @@ def test_summary_pdf_route_with_authorized_counts(monkeypatch):
         assert response.headers["x-correlation-id"] == "report-test"
         text = PdfReader(BytesIO(response.content)).pages[0].extract_text()
         assert "Resumido" in text and "50.0%" in text
+
+
+class _FakeReportStore:
+    def __init__(self):
+        self.delivery = None
+        self.run_id = uuid4()
+
+    def get_schedule(self, user_id, schedule_id):
+        return {
+            "period_definition": "previous_day",
+            "timezone": "UTC",
+            "filters": {},
+            "email_delivery_enabled": True,
+        }
+
+    def period_for(self, definition, now, tz):
+        return now, now
+
+    def create_run(self, *args):
+        self.delivery = "pending"
+        return self.run_id
+
+    def finish_run(self, user_id, run_id, pdf, error, retention):
+        if self.delivery == "pending":
+            self.delivery = "blocked"
+
+    def set_delivery(self, user_id, run_id, status, error_code):
+        self.delivery = status
+
+    def get_run(self, user_id, run_id):
+        return {"id": str(run_id), "delivery_status": self.delivery}
+
+
+def _run_now_with_email(monkeypatch, port=None):
+    from dashboard_app.api.routes import reports
+
+    monkeypatch.setattr(settings, "jwt_secret", "test-secret-long-enough-for-hs256-1234")
+    monkeypatch.setattr(settings, "database_url", "")
+    monkeypatch.setattr(settings, "reports_email_enabled", True)
+    monkeypatch.setattr(settings, "reports_scheduler_enabled", False)
+    fake = _FakeReportStore()
+    monkeypatch.setattr(reports, "require_store", lambda: fake)
+
+    async def generate(*args, **kwargs):
+        return b"%PDF-1.4 test"
+
+    monkeypatch.setattr(reports, "generate", generate)
+    app = create_app()
+    token = jwt.encode(
+        {"sub": "owner-a", "kind": "user", "exp": 9999999999},
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+    with TestClient(app) as client:
+        if port is not None:
+            app.state.report_delivery = port
+        response = client.post(
+            f"/api/reports/schedules/{uuid4()}/run",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        metrics = client.get("/metrics").text
+    return response, fake, metrics
+
+
+def test_email_without_delivery_port_is_blocked_not_crashed(monkeypatch):
+    response, fake, metrics = _run_now_with_email(monkeypatch)
+    assert response.status_code == 201
+    assert response.json()["data"]["delivery_status"] == "blocked"
+    assert 'pubtube_report_delivery_total{status="blocked"} 1.0' in metrics
+
+
+def test_email_uses_injected_delivery_port(monkeypatch):
+    from dashboard_app.reports_delivery import ReportDeliveryOutcome
+
+    calls = []
+
+    class Port:
+        async def deliver_report(self, *, owner_id, run_id, pdf, correlation_id):
+            calls.append((owner_id, pdf))
+            return ReportDeliveryOutcome("sent")
+
+    response, fake, metrics = _run_now_with_email(monkeypatch, Port())
+    assert response.status_code == 201
+    assert calls == [("owner-a", b"%PDF-1.4 test")]
+    assert response.json()["data"]["delivery_status"] == "sent"
+    assert 'pubtube_report_delivery_total{status="sent"} 1.0' in metrics

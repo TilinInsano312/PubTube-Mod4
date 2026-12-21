@@ -15,6 +15,7 @@ from .api.router import api_router
 from .core.config import settings
 from .observability import ObservabilityMiddleware, configure_metrics, configure_tracing
 from .projection import PublicationProjection
+from .reports_delivery import build_delivery
 from .reports_store import ReportStore
 
 
@@ -72,6 +73,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="PubTube Dashboard API", version="0.1.0", lifespan=lifespan)
     app.state.tracer = trace.get_tracer("pubtube.dashboard")
     app.state.service_name = settings.otel_service_name
+    app.state.report_delivery = build_delivery(settings)
     app.state.environment = settings.environment
     configure_metrics(app)
     app.add_middleware(ObservabilityMiddleware)
