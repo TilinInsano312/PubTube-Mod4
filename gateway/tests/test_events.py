@@ -45,7 +45,7 @@ def run(coroutine):
 def create_token() -> str:
     return jwt.encode(
         {
-            "sub": "timeline-user",
+            "sub": "timeline-user", "kind": "user", "role": "user",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
         },
         JWT_SECRET,
@@ -361,7 +361,7 @@ def test_sse_user_and_service_tokens_are_distinguished(monkeypatch):
     monkeypatch.setattr(settings, "jwt_algorithm", "HS256")
     monkeypatch.setattr(settings, "public_test_routes", False)
     expiration = datetime.now(timezone.utc) + timedelta(minutes=5)
-    user_token = jwt.encode({"sub": "alice", "kind": "user", "exp": expiration}, JWT_SECRET, algorithm="HS256")
+    user_token = jwt.encode({"sub": "alice", "kind": "user", "role": "user", "exp": expiration}, JWT_SECRET, algorithm="HS256")
     service_token = jwt.encode({"sub": "alice", "kind": "service", "exp": expiration}, JWT_SECRET, algorithm="HS256")
     with TestClient(app) as client:
         assert client.get("/api/events/stream", headers={"Authorization": f"Bearer {user_token}"}).status_code == 503

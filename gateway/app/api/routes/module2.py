@@ -5,6 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..permissions import Permission, require_permission
+
 from ...api.dependencies import get_event_runtime, get_upstream_service
 from ...clients.errors import UpstreamError
 from ...events.access import require_user_subject
@@ -41,7 +43,7 @@ class EventHistory(BaseModel):
 _HISTORY_HEADERS = {"Cache-Control": "private, no-store"}
 
 
-@router.get("/events/{correlation_id}", response_model=EventHistory)
+@router.get("/events/{correlation_id}", response_model=EventHistory, dependencies=[Depends(require_permission(Permission.ACTIVITY_READ))])
 async def get_events(
     correlation_id: UUID,
     request: Request,

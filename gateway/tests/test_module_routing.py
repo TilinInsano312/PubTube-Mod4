@@ -25,7 +25,7 @@ def create_token() -> str:
     """Create a short-lived token for protected routing tests."""
 
     payload = {
-        "sub": "routing-user",
+        "sub": "routing-user", "kind": "user", "role": "user",
         "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -450,7 +450,7 @@ def test_health_route_remains_a_local_module4_route(
 def test_event_history_fails_closed_without_ownership_contract(routing_client):
     client, observed = routing_client
     user_token = jwt.encode(
-        {"sub": "user-a", "kind": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        {"sub": "user-a", "kind": "user", "role": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
         JWT_SECRET,
         algorithm=JWT_ALGORITHM,
     )
@@ -473,7 +473,7 @@ def test_event_history_filters_each_row_and_hides_private_trace(routing_client, 
 
     def auth(subject, kind="user"):
         token = jwt.encode(
-            {"sub": subject, "kind": kind, "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            {"sub": subject, "kind": kind, "role": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
             JWT_SECRET,
             algorithm=JWT_ALGORITHM,
         )
@@ -590,3 +590,21 @@ def test_m3_user_session_and_error_origin(routing_client, monkeypatch, path, sou
     assert denied.status_code == 401
     assert denied.headers["X-Error-Origin"] == source
     assert denied.json() == {"detail": "catalog denied"}
+
+
+def test_viewer_can_read_but_cannot_schedule(routing_client):
+    client, observed = routing_client
+    claims = {
+        "sub": "viewer-test", "kind": "user", "role": "viewer",
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+    }
+    token = jwt.encode(claims, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/publish/example/status", headers=headers).status_code == 200
+    count = len(observed)
+    denied = client.post("/api/publish/schedule", headers=headers, json={})
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "INSUFFICIENT_PERMISSIONS"
+    assert len(observed) == count
+    service = jwt.encode({**claims, "kind": "service"}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    assert client.get("/api/publish/health", headers={"Authorization": f"Bearer {service}"}).status_code == 200

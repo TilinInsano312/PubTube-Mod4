@@ -7,6 +7,8 @@ from fastapi.security import HTTPBearer
 
 from ..dependencies import get_upstream_service
 from ..errors import standard_error
+from ..permissions import Permission, require_permission
+
 from ...clients.errors import UpstreamError, UpstreamTimeoutError
 from ...services.upstreams import UpstreamModule, UpstreamService
 from .proxy import _response_from_upstream
@@ -32,7 +34,7 @@ COUNT_SCHEMA = {
     "/dashboard",
     summary="Get aggregated publication states",
     description="Requires a Bearer JWT. Inclusive from/to filters are validated by dashboard-api.",
-    dependencies=[Security(bearer)],
+    dependencies=[Depends(require_permission(Permission.DASHBOARD_READ)), Security(bearer)],
     responses={
         401: {"description": "Missing or invalid JWT"},
         200: {"content": {"application/json": {"schema": {

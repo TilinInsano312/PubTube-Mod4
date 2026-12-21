@@ -3,7 +3,7 @@
 La dependencia `require_permission(Permission.…)` consume los claims que el
 middleware JWT ya verificó. Exige `kind=user` explícito y un rol reconocido.
 Devuelve 401 ante falta de autenticación y 403 `INSUFFICIENT_PERMISSIONS` ante
-falta de permiso. D8.2 conectará la dependencia a las rutas de producción.
+falta de permiso. D8.2 aplica la dependencia a las rutas de la matriz.
 
 | Permiso | Rutas bajo /api | user | viewer |
 |---|---|---|---|

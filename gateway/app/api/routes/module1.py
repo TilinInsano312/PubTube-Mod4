@@ -3,6 +3,8 @@
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from ..permissions import Permission, require_permission
+
 from ...api.dependencies import get_upstream_service
 from ...services.upstreams import UpstreamModule, UpstreamService
 from .proxy import proxy_request, quote_nested_path, quote_path_segment
@@ -21,7 +23,7 @@ async def module1_health(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, "/health")
 
 
-@router.post("/content/init")
+@router.post("/content/init", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def init_content_upload(
     request: Request,
     upstream_service: UpstreamService = Depends(get_upstream_service),
@@ -36,7 +38,7 @@ async def init_content_upload(
     )
 
 
-@router.get("/content/{session_id}/part/{part_number}")
+@router.get("/content/{session_id}/part/{part_number}", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def get_content_upload_part(
     session_id: str,
     part_number: int,
@@ -49,7 +51,7 @@ async def get_content_upload_part(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.get("/content/upload/{session_id}/status")
+@router.get("/content/upload/{session_id}/status", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def get_content_upload_status(
     session_id: str,
     request: Request,
@@ -61,7 +63,7 @@ async def get_content_upload_status(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.post("/content/upload/{session_id}/complete")
+@router.post("/content/upload/{session_id}/complete", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def complete_content_upload(
     session_id: str,
     request: Request,
@@ -73,7 +75,7 @@ async def complete_content_upload(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.post("/content")
+@router.post("/content", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def create_content(
     request: Request,
     upstream_service: UpstreamService = Depends(get_upstream_service),
@@ -88,7 +90,7 @@ async def create_content(
     )
 
 
-@router.put("/content/{content_id}/metadata")
+@router.put("/content/{content_id}/metadata", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def update_content_metadata(
     content_id: str,
     request: Request,
@@ -100,7 +102,7 @@ async def update_content_metadata(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.post("/content/{content_id}/listo")
+@router.post("/content/{content_id}/listo", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def mark_content_ready(
     content_id: str,
     request: Request,
@@ -112,7 +114,7 @@ async def mark_content_ready(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.post("/content/{content_id}/thumbnail")
+@router.post("/content/{content_id}/thumbnail", dependencies=[Depends(require_permission(Permission.CONTENT_WRITE))])
 async def upload_content_thumbnail(
     content_id: str,
     request: Request,
@@ -124,7 +126,7 @@ async def upload_content_thumbnail(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE1, path)
 
 
-@router.get("/content")
+@router.get("/content", dependencies=[Depends(require_permission(Permission.CONTENT_READ))])
 async def list_content(
     request: Request,
     upstream_service: UpstreamService = Depends(get_upstream_service),
@@ -139,7 +141,7 @@ async def list_content(
     )
 
 
-@router.get("/content/{content_path:path}")
+@router.get("/content/{content_path:path}", dependencies=[Depends(require_permission(Permission.CONTENT_READ))])
 async def get_content(
     content_path: str,
     request: Request,

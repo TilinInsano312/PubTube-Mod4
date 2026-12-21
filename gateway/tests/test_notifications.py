@@ -19,6 +19,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.api.permissions import (
+    AuthenticationRequired, PermissionDenied, authentication_required_response,
+    permission_denied_response,
+)
 from app.api.router import api_router
 from app.core.config import settings
 from app.middleware.correlation_id import CorrelationIdMiddleware
@@ -34,7 +38,7 @@ DB_URL = os.getenv("TEST_NOTIFICATIONS_DATABASE_URL", "")
 
 
 def token(subject, kind="user", **extra):
-    return jwt.encode({"sub": str(subject), "kind": kind,
+    return jwt.encode({"sub": str(subject), "kind": kind, "role": "user",
                        "exp": datetime.now(timezone.utc) + timedelta(minutes=5), **extra}, SECRET, algorithm="HS256")
 
 
@@ -57,6 +61,8 @@ def client(monkeypatch):
     app = FastAPI()
     app.add_middleware(JWTAuthenticationMiddleware)
     app.add_middleware(CorrelationIdMiddleware)
+    app.add_exception_handler(AuthenticationRequired, authentication_required_response)
+    app.add_exception_handler(PermissionDenied, permission_denied_response)
     app.include_router(api_router)
     upstream = UpstreamService(client=httpx.AsyncClient(transport=httpx.ASGITransport(app=notifications_app)),
                                timeout=httpx.Timeout(5), config=settings)
@@ -93,7 +99,7 @@ def test_auth_errors_and_openapi(client):
     for claims in (headers(user, "service"), headers("invalid", "user"), headers(user, "unknown", role="user")):
         response = client.get("/api/notifications", headers=claims)
         assert response.status_code == 403
-        assert response.json()["code"] == "USER_IDENTITY_REQUIRED"
+        assert response.json()["code"] in {"USER_IDENTITY_REQUIRED", "INSUFFICIENT_PERMISSIONS"}
     schema = client.get("/openapi.json").json()
     route = schema["paths"]["/api/notifications"]["get"]
     assert route["security"] and {"200", "401", "403", "503"} <= route["responses"].keys()

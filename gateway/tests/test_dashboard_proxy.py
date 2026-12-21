@@ -55,7 +55,7 @@ def dashboard_proxy(monkeypatch):
     test_app.dependency_overrides[get_upstream_service] = lambda: upstream_service
     try:
         with TestClient(test_app) as client:
-            token = jwt.encode({"sub": "viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            token = jwt.encode({"sub": "viewer", "kind": "user", "role": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
                                settings.jwt_secret, algorithm="HS256")
             client.headers["Authorization"] = "Bearer " + token
             yield client, observed
@@ -69,7 +69,7 @@ def test_dashboard_rejects_missing_or_invalid_credentials(dashboard_proxy, autho
     client, observed = dashboard_proxy
     if authorization == "expired":
         authorization = "Bearer " + jwt.encode(
-            {"sub": "viewer", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
+            {"sub": "viewer", "kind": "user", "role": "user", "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
             settings.jwt_secret, algorithm="HS256",
         )
     response = client.get(path, headers={"Authorization": authorization or ""})
