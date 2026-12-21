@@ -420,7 +420,7 @@ async def run_now(request: Request, schedule_id: UUID):
                 )
     row = await asyncio.to_thread(db.get_run, user_id, run_id)
     if schedule["email_delivery_enabled"]:
-        request.app.state.report_delivery.labels(status=row["delivery_status"]).inc()
+        request.app.state.report_delivery_total.labels(status=row["delivery_status"]).inc()
     return {"status": "ok", "data": row}
 
 

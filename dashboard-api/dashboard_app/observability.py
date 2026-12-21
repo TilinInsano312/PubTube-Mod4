@@ -84,7 +84,8 @@ def configure_metrics(app) -> None:
         "Scheduled slots blocked by missing authorization",
         registry=registry,
     )
-    app.state.report_delivery = Counter(
+    # `report_delivery` is reserved for the ReportDeliveryPort adapter.
+    app.state.report_delivery_total = Counter(
         "pubtube_report_delivery_total",
         "Report email outcomes",
         ["status"],

@@ -512,6 +512,8 @@ services:
       - ./prometheus/prometheus.yml.template:/etc/prometheus/prometheus.yml.template:ro
     networks:
       - pubtube-network
+      # Scrapea el plugin rabbitmq_prometheus (:15692), que solo está en esta red.
+      - module2-internal
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.104.0
