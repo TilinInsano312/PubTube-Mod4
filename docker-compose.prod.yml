@@ -462,6 +462,17 @@ services:
       REPORTS_MAX_SCHEDULES_PER_USER: "${REPORTS_MAX_SCHEDULES_PER_USER:-20}"
       REPORTS_MAX_CONCURRENT_JOBS: "${REPORTS_MAX_CONCURRENT_JOBS:-10}"
       REPORTS_EMAIL_ENABLED: "${REPORTS_EMAIL_ENABLED:-false}"
+      # JSON {"<owner uuid>": "<email>"}; no "*" wildcard (a report holds one owner's data).
+      REPORTS_EMAIL_DESTINATIONS: "${REPORTS_EMAIL_DESTINATIONS:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-}"
+      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-PubTube}"
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+      SMTP_USE_SSL: "${SMTP_USE_SSL:-false}"
+      SMTP_TIMEOUT_SECONDS: "${SMTP_TIMEOUT_SECONDS:-10}"
       JWT_SECRET_FILE: /run/secrets/jwt_secret
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
       JWT_ISSUER: "${JWT_ISSUER:-}"
@@ -507,7 +518,7 @@ services:
       GATEWAY_PORT: "${GATEWAY_PORT:-8000}"
       DASHBOARD_PORT: "${DASHBOARD_PORT:-8004}"
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "${OBSERVABILITY_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml.template:/etc/prometheus/prometheus.yml.template:ro
     networks:
@@ -524,8 +535,8 @@ services:
       jaeger:
         condition: service_started
     ports:
-      - "${OTEL_COLLECTOR_GRPC_PORT:-4317}:4317"
-      - "${OTEL_COLLECTOR_HTTP_PORT:-4318}:4318"
+      - "${OBSERVABILITY_BIND:-127.0.0.1}:${OTEL_COLLECTOR_GRPC_PORT:-4317}:4317"
+      - "${OBSERVABILITY_BIND:-127.0.0.1}:${OTEL_COLLECTOR_HTTP_PORT:-4318}:4318"
     volumes:
       - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
     networks:
@@ -537,7 +548,34 @@ services:
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
-      - "${JAEGER_UI_PORT:-16686}:16686"
+      - "${OBSERVABILITY_BIND:-127.0.0.1}:${JAEGER_UI_PORT:-16686}:16686"
+    networks:
+      - pubtube-network
+
+  # Opt-in (US-D7): docker compose --profile grafana up -d grafana
+  # Needs ./secrets/grafana_admin_password. Bound to 127.0.0.1: open it with an SSH tunnel.
+  grafana:
+    profiles: [grafana]
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    secrets:
+      - grafana_admin_password
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - "${OBSERVABILITY_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+      jaeger:
+        condition: service_started
     networks:
       - pubtube-network
 
@@ -630,6 +668,8 @@ secrets:
     file: ./secrets/wud_admin_password
   dozzle_users:
     file: ./secrets/dozzle_users.yml
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
 
 volumes:
   module4-pg-data:
@@ -640,3 +680,4 @@ volumes:
   module2-rabbitmq-data:
   module3-pg-data:
   dozzle-data:
+  grafana-data:
