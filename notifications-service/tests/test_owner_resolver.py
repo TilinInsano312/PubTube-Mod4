@@ -127,3 +127,11 @@ def test_publication_events_do_not_reply_to_the_saga():
     run(consumer.handle(message))
     assert message.actions == ["ack"]
     assert consumer.events_exchange.published == []
+
+
+def test_request_without_broker_exchange_is_stored_without_reply():
+    consumer = NotificationConsumer("unused", "q.m4.notifications", Repository(), resolve)
+    message = Message(json.dumps(notify_requested()).encode())
+    run(consumer.handle(message))
+    assert message.actions == ["ack"]
+    assert len(consumer.repository.saved) == 1

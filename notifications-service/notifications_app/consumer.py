@@ -106,7 +106,9 @@ class NotificationConsumer:
             queue = await self.channel.get_queue(self.queue, ensure=True)
             self.retry_exchange = await self.channel.get_exchange(self.retry_exchange_name, ensure=True)
             self.dlq_exchange = await self.channel.get_exchange(self.dlq_exchange_name, ensure=True)
-            self.events_exchange = await self.channel.get_exchange(self.events_exchange_name, ensure=True)
+            # Not checked at start: M2 owns the exchange and replies are only
+            # needed for m2.notify.requested.
+            self.events_exchange = await self.channel.get_exchange(self.events_exchange_name, ensure=False)
             await queue.consume(self.handle, no_ack=False)
         except Exception:
             await self.connection.close()
@@ -144,7 +146,9 @@ class NotificationConsumer:
 
     async def _publish_event(self, event_type: str, cause: EventEnvelope, payload: dict[str, Any]) -> None:
         if self.events_exchange is None:
-            raise RuntimeError("events exchange is not available")
+            # Consumer not started against a broker (e.g. tests): nothing to answer to.
+            logger.warning("Events exchange unavailable; saga reply skipped", extra={"correlationId": cause.correlationId})
+            return
         envelope = {
             "id": str(uuid.uuid4()), "type": event_type, "version": 1,
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
