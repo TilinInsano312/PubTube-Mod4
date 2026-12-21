@@ -44,7 +44,7 @@ def stack(monkeypatch):
     gateway.dependency_overrides[get_upstream_service] = lambda: service
     try:
         with TestClient(gateway) as client:
-            token = jwt.encode({"sub": "viewer", "kind": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+            token = jwt.encode({"sub": "viewer", "kind": "user", "role": "viewer", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
                                settings.jwt_secret, algorithm="HS256")
             client.headers["Authorization"] = "Bearer " + token
             yield client, calls, dashboard

@@ -39,7 +39,7 @@ def create_token() -> str:
     """Create a short-lived token for rate-limit integration tests."""
 
     payload = {
-        "sub": "rate-limit-user",
+        "sub": "rate-limit-user", "kind": "user", "role": "user",
         "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)

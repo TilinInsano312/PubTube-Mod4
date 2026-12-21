@@ -67,7 +67,7 @@ def _token() -> str:
     import jwt
 
     return jwt.encode(
-        {"sub": "metrics-test", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        {"sub": "metrics-test", "kind": "user", "role": "user", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
         JWT_SECRET,
         algorithm="HS256",
     )

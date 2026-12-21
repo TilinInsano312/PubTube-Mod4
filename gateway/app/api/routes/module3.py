@@ -3,6 +3,8 @@
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
+from ..permissions import Permission, require_permission
+
 from ...api.dependencies import get_upstream_service
 from ...services.upstreams import UpstreamModule, UpstreamService
 from .proxy import proxy_request, quote_path_segment
@@ -48,7 +50,7 @@ async def module3_health(
     )
 
 
-@router.post("/publish/schedule")
+@router.post("/publish/schedule", dependencies=[Depends(require_permission(Permission.PUBLISH_SCHEDULE))])
 async def schedule_publication(
     request: Request,
     upstream_service: UpstreamService = Depends(get_upstream_service),
@@ -63,7 +65,7 @@ async def schedule_publication(
     )
 
 
-@router.post("/publish/{publication_id}/now")
+@router.post("/publish/{publication_id}/now", dependencies=[Depends(require_permission(Permission.PUBLISH_RETRY))])
 async def publish_now(
     publication_id: str,
     request: Request,
@@ -75,7 +77,7 @@ async def publish_now(
     return await proxy_request(request, upstream_service, UpstreamModule.MODULE3, path)
 
 
-@router.get("/publish/{publication_id}/status")
+@router.get("/publish/{publication_id}/status", dependencies=[Depends(require_permission(Permission.PUBLISH_READ))])
 async def publication_status(
     publication_id: str,
     request: Request,

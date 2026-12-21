@@ -44,7 +44,7 @@ printf 'PASS: Dashboard is healthy on its private service port\n'
 dashboard_result="$(mktemp)"
 dashboard_unauthorized="$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "${gateway_base}/api/dashboard")"
 [[ "$dashboard_unauthorized" == "401" ]] || fail "Dashboard without JWT must return 401, got $dashboard_unauthorized"
-dashboard_token="$(docker compose exec -T gateway python -c 'import os,time,jwt; print(jwt.encode({"sub":"ci-dashboard", "exp":int(time.time())+300}, os.environ["JWT_SECRET"], algorithm=os.environ.get("JWT_ALGORITHM", "HS256")))')"
+dashboard_token="$(docker compose exec -T gateway python -c 'import os,time,jwt; print(jwt.encode({"sub":"ci-dashboard", "kind":"user", "role":"user", "exp":int(time.time())+300}, os.environ["JWT_SECRET"], algorithm=os.environ.get("JWT_ALGORITHM", "HS256")))')"
 dashboard_status="$(curl --silent --show-error --max-time 10 \
   -H 'X-Correlation-Id: ci-dashboard-smoke' \
   -H "Authorization: Bearer $dashboard_token" \

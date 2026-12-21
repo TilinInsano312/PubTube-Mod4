@@ -11,6 +11,8 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel
 
+from ..permissions import Permission, require_permission
+
 from ...clients.errors import UpstreamError
 from ...core.config import settings
 from ...observability import get_logger
@@ -63,7 +65,7 @@ class AuthError(BaseModel):
     responses={401: {"model": AuthError, "description": "Missing or invalid JWT"},
                403: {"model": ErrorResponse, "description": "User identity required"},
                503: {"model": ErrorResponse, "description": "Notifications service unavailable"}},
-    dependencies=[Security(bearer)],
+    dependencies=[Depends(require_permission(Permission.NOTIFICATIONS_READ)), Security(bearer)],
 )
 async def get_notifications(request: Request, unread_only: bool = Query(False, alias="unreadOnly"),
                             limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -73,13 +75,13 @@ async def get_notifications(request: Request, unread_only: bool = Query(False, a
                                                                    "limit": str(limit), "offset": str(offset)})
 
 
-@router.get("/notifications/unread-count", dependencies=[Security(bearer)])
+@router.get("/notifications/unread-count", dependencies=[Depends(require_permission(Permission.NOTIFICATIONS_READ)), Security(bearer)])
 async def unread_count(request: Request, upstream: UpstreamService = Depends(get_upstream_service)):
     return await _forward(request, upstream, "/notifications/unread-count", {})
 
 
 @router.get(
-    "/notifications/stream", dependencies=[Security(bearer)], response_class=StreamingResponse,
+    "/notifications/stream", dependencies=[Depends(require_permission(Permission.NOTIFICATIONS_READ)), Security(bearer)], response_class=StreamingResponse,
     openapi_extra={"parameters": [{"name": "Last-Event-ID", "in": "header", "required": False,
                                    "schema": {"type": "string", "format": "uuid"}}]},
     responses={
@@ -141,12 +143,12 @@ async def stream_notifications(request: Request):
     return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@router.post("/notifications/read-all", dependencies=[Security(bearer)])
+@router.post("/notifications/read-all", dependencies=[Depends(require_permission(Permission.NOTIFICATIONS_MARK_READ)), Security(bearer)])
 async def read_all(request: Request, upstream: UpstreamService = Depends(get_upstream_service)):
     return await _forward(request, upstream, "/notifications/read-all", {})
 
 
-@router.post("/notifications/{notification_id}/read", dependencies=[Security(bearer)])
+@router.post("/notifications/{notification_id}/read", dependencies=[Depends(require_permission(Permission.NOTIFICATIONS_MARK_READ)), Security(bearer)])
 async def read_one(notification_id: UUID, request: Request,
                    upstream: UpstreamService = Depends(get_upstream_service)):
     return await _forward(request, upstream, f"/notifications/{notification_id}/read", {})

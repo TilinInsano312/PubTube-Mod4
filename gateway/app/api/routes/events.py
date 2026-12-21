@@ -11,6 +11,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from starlette.responses import StreamingResponse
 
+from ..permissions import Permission, require_permission
+
 from ...core.config import settings
 from ...events.access import require_user_subject
 from ...events.contracts import EventEnvelope
@@ -33,8 +35,7 @@ SSE_TRANSPORT = "sse"
 @router.get(
     "/stream",
     summary="Stream timeline events over Server-Sent Events",
-    response_class=StreamingResponse,
-)
+    response_class=StreamingResponse, dependencies=[Depends(require_permission(Permission.ACTIVITY_READ))])
 async def stream_events(
     request: Request,
     runtime: EventRuntime = Depends(get_event_runtime),
